@@ -9,6 +9,29 @@ let
 		system = "x86_64-linux";
 		config.allowUnfree = true;
 	};
+	# VA-API encode on the 780M fails (vaMapBuffer) and aborts the GPU process
+	# mid-call (Teams video jumps/lags). Keep HW decode, drop HW encode. The full
+	# disable list is repeated in case Chromium keeps only the last switch.
+	# --enable-unsafe-webgpu: WebGPU is still behind a flag on Linux Chromium;
+	# Dawn drives the 780M through RADV (Vulkan) for it.
+	# Vulkan compositing (Vulkan + ANGLE on Vulkan): on the default GL compositor
+	# every WebGPU frame is copied through the CPU, capping WebGPU canvases at
+	# ~75 fps on the 165 Hz panel and making them lag. Vulkan on Wayland is less
+	# proven than GL — if ordinary pages glitch, drop the Vulkan features and
+	# --use-angle=vulkan to go back.
+	# The wrapper passes its own --enable-features first and Chromium keeps only
+	# the last one, so this list repeats the wrapper's AcceleratedVideoDecodeLinuxGL
+	# to leave that feature as it was. HW decode itself is still off: the profile
+	# sets disable-accelerated-video-decode in brave://flags (for Teams), a switch
+	# that overrides this feature.
+	brave = bravePkgs.brave.override {
+		commandLineArgs = lib.concatStringsSep " " [
+			"--enable-unsafe-webgpu"
+			"--enable-features=AcceleratedVideoDecodeLinuxGL,Vulkan,VulkanFromANGLE,DefaultANGLEVulkan"
+			"--use-angle=vulkan"
+			"--disable-features=AcceleratedVideoEncoder,OutdatedBuildDetector,UseChromeOSDirectVideoDecoder"
+		];
+	};
 	androidComposition = pkgs.androidenv.composeAndroidPackages {
 		# 34 / 34.0.0 / 26.1.10909125 added for super-badger's app (RN 0.75's
 		# usual pins — see ~/canavan-a/super-badger/app/android/build.gradle);
@@ -49,12 +72,7 @@ in
 		kitty
 		hyprcursor
 		adwaita-icon-theme
-		# VA-API encode on the 780M fails (vaMapBuffer) and aborts the GPU process
-		# mid-call (Teams video jumps/lags). Keep HW decode, drop HW encode. The full
-		# disable list is repeated in case Chromium keeps only the last switch.
-		(bravePkgs.brave.override {
-			commandLineArgs = "--disable-features=AcceleratedVideoEncoder,OutdatedBuildDetector,UseChromeOSDirectVideoDecoder";
-		})
+		brave
 		terraform
 		pulsemixer
 		hyprpaper
