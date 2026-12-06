@@ -149,6 +149,15 @@
 		idle = "30s";
 	};
 
+	# Scope (github:canavan-a/scope) game traffic: WebRTC data channels
+	# straight to this box, not through Super Matrix (which only carries the
+	# page, sign-in and connection setup). The game server puts every
+	# connection on this one UDP port. Players on the internet come in
+	# through the router's forward of the same port to this box (and get
+	# through without one from most networks); players on the LAN reach it
+	# directly, which needs the port open here.
+	networking.firewall.allowedUDPPorts = [ 30000 ];
+
 	# Super Matrix relay, as on neo. It dials out to the server, so it needs
 	# no open ports; which services it forwards is set in the app. Add this
 	# box as its own relay in the app and put its token (smr_…) here, out of

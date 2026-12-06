@@ -12,25 +12,45 @@ let
 	# VA-API encode on the 780M fails (vaMapBuffer) and aborts the GPU process
 	# mid-call (Teams video jumps/lags). Keep HW decode, drop HW encode. The full
 	# disable list is repeated in case Chromium keeps only the last switch.
-	# --enable-unsafe-webgpu: WebGPU is still behind a flag on Linux Chromium;
-	# Dawn drives the 780M through RADV (Vulkan) for it.
-	# Vulkan compositing (Vulkan + ANGLE on Vulkan): on the default GL compositor
-	# every WebGPU frame is copied through the CPU, capping WebGPU canvases at
-	# ~75 fps on the 165 Hz panel and making them lag. Vulkan on Wayland is less
-	# proven than GL — if ordinary pages glitch, drop the Vulkan features and
-	# --use-angle=vulkan to go back.
 	# The wrapper passes its own --enable-features first and Chromium keeps only
 	# the last one, so this list repeats the wrapper's AcceleratedVideoDecodeLinuxGL
 	# to leave that feature as it was. HW decode itself is still off: the profile
 	# sets disable-accelerated-video-decode in brave://flags (for Teams), a switch
 	# that overrides this feature.
+	# No WebGPU here: --enable-unsafe-webgpu got everyday Brave blocked on some
+	# sites. WebGPU lives in `bravegpu` below.
 	brave = bravePkgs.brave.override {
 		commandLineArgs = lib.concatStringsSep " " [
-			"--enable-unsafe-webgpu"
-			"--enable-features=AcceleratedVideoDecodeLinuxGL,Vulkan,VulkanFromANGLE,DefaultANGLEVulkan"
-			"--use-angle=vulkan"
+			"--enable-features=AcceleratedVideoDecodeLinuxGL"
 			"--disable-features=AcceleratedVideoEncoder,OutdatedBuildDetector,UseChromeOSDirectVideoDecoder"
 		];
+	};
+	# bravegpu: Brave with WebGPU for game testing, on its own profile dir.
+	# The separate --user-data-dir is required: launching brave while another
+	# Brave is open just hands off to the running process and drops these flags.
+	# These args land after the wrapper's, so this --enable-features wins (it
+	# repeats AcceleratedVideoDecodeLinuxGL); --disable-features (the video
+	# encode settings) comes from the wrapper unchanged.
+	# --enable-unsafe-webgpu: WebGPU is still behind a flag on Linux Chromium;
+	# Dawn drives the 780M through RADV (Vulkan) for it.
+	# Vulkan compositing (Vulkan + ANGLE on Vulkan): on the default GL compositor
+	# every WebGPU frame is copied through the CPU, capping WebGPU canvases at
+	# ~75 fps on the 165 Hz panel and making them lag.
+	bravegpu = pkgs.writeShellScriptBin "bravegpu" ''
+		exec ${brave}/bin/brave \
+			--user-data-dir="$HOME/.config/BraveSoftware/Brave-Browser-GPU" \
+			--class=bravegpu \
+			--enable-unsafe-webgpu \
+			--enable-features=AcceleratedVideoDecodeLinuxGL,Vulkan,VulkanFromANGLE,DefaultANGLEVulkan \
+			--use-angle=vulkan \
+			"$@"
+	'';
+	bravegpuDesktop = pkgs.makeDesktopItem {
+		name = "bravegpu";
+		desktopName = "Brave (WebGPU)";
+		exec = "bravegpu %U";
+		icon = "brave-browser";
+		categories = [ "Network" "WebBrowser" ];
 	};
 	androidComposition = pkgs.androidenv.composeAndroidPackages {
 		# 34 / 34.0.0 / 26.1.10909125 added for super-badger's app (RN 0.75's
@@ -73,6 +93,8 @@ in
 		hyprcursor
 		adwaita-icon-theme
 		brave
+		bravegpu
+		bravegpuDesktop
 		terraform
 		pulsemixer
 		hyprpaper
@@ -145,7 +167,10 @@ in
 		udev
 	];
 	networking.firewall.allowedTCPPorts = [ 8081 19000 19001 8090 5173 8889 8189 ];
-	networking.firewall.allowedUDPPorts = [ 8189 ]; # horus-33 dev WebRTC ICE (mediamtx)
+	# 8189: horus-33 dev WebRTC ICE (mediamtx). 30000: scope's game server
+	# (WebRTC data channels, every connection on this one port), so LAN
+	# clients reach it directly, as on superchat (modules/superchat.nix).
+	networking.firewall.allowedUDPPorts = [ 8189 30000 ];
 
 	# services."open-lock" = {
 	# 	          enable       = true;
@@ -275,14 +300,14 @@ in
 	stylix.enable = true;
 	stylix.enableReleaseChecks = false;
 	stylix.polarity = "dark";
-	stylix.image = ./wall/w6.jpg;
+	stylix.image = ./wall/w7.jpg;
 	stylix.fonts.sansSerif = {
 		package = pkgs.nerd-fonts.jetbrains-mono;
 		name = "JetBrainsMono Nerd Font Mono";	
 	};
 	stylix.opacity.terminal = 0.8;
 	stylix.targets.chromium.enable = true;
-	stylix.base16Scheme = "${pkgs.base16-schemes}/share/themes/twilight.yaml";
+	stylix.base16Scheme = "${pkgs.base16-schemes}/share/themes/hopscotch.yaml";
 
 	# networking.firewall.allowedTCPPorts = [ ];
 	programs.bash.interactiveShellInit = ''
