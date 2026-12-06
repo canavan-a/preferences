@@ -300,14 +300,14 @@ in
 	stylix.enable = true;
 	stylix.enableReleaseChecks = false;
 	stylix.polarity = "dark";
-	stylix.image = ./wall/w7.jpg;
+	stylix.image = ./wall/w8.jpg;
 	stylix.fonts.sansSerif = {
 		package = pkgs.nerd-fonts.jetbrains-mono;
 		name = "JetBrainsMono Nerd Font Mono";	
 	};
 	stylix.opacity.terminal = 0.8;
 	stylix.targets.chromium.enable = true;
-	stylix.base16Scheme = "${pkgs.base16-schemes}/share/themes/hopscotch.yaml";
+	stylix.base16Scheme = "${pkgs.base16-schemes}/share/themes/hardhacker.yaml";
 
 	# networking.firewall.allowedTCPPorts = [ ];
 	programs.bash.interactiveShellInit = ''
@@ -439,6 +439,7 @@ in
 
 				"pulseaudio" = {
 				  format = "{icon} {volume}%";
+				  format-muted = "󰝟 muted";
 				  format-icons = { default = [ "󰕿" "󰖀" "󰕾" ]; };
 				  scroll-step = 5;
 				};
