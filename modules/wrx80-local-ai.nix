@@ -5,7 +5,20 @@ let
 	llamaCppRocm   = pkgs.llama-cpp.override { rocmSupport = true; };
 	# Vulkan (the backend actually used) tracks nixpkgs-unstable for upstream's
 	# RDNA3 Vulkan work; ROCm stays on stable as a known-good fallback.
-	llamaCppVulkan = unstable.llama-cpp.override { vulkanSupport = true; };
+	# Pinned ahead of nixpkgs-unstable (1.1.0) to v1.1.1, the first release that loads
+	# Qwen4-35B-A3B (GGUF arch "qwen4exp", 40-layer 35B-A3B variant). Drop the
+	# overrideAttrs once unstable ships >= 1.1.1. The ROCm build stays on stable and
+	# cannot load Qwen4.
+	llamaCppVulkan = (unstable.llama-cpp.override { vulkanSupport = true; }).overrideAttrs (old: {
+		version = "1.1.1";
+		src = pkgs.fetchFromGitHub {
+			owner = "ggml-org";
+			repo  = "llama.cpp";
+			tag   = "v1.1.1";
+			hash  = "sha256-TbaztJwADE4M3BsdAQ/tz44UuzHWDRU6uWZWInzjgLw=";
+		};
+		npmDepsHash = "sha256-ogXf1Ay3TnCLbkMcXVHdZhxL3PzJdlMT+RyXpcy/Qrw=";
+	});
 
 	stateDir     = "/var/lib/nixllm";
 	modelsDir    = "${stateDir}/models";
