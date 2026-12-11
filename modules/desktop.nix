@@ -196,6 +196,33 @@ in
 				"d %h/screenshots 0755 - - -"
 			];
 
+			# Brave's "Use Google services for push messaging" (brave://settings/privacy)
+			# is off by default, so every site's web push subscription fails with
+			# "Registration failed - push service error" (e.g. UUP Chat's
+			# notifications). There's no policy for it, only the profile pref
+			# brave.gcm.channel_status, so set it in both profiles' Preferences.
+			# Brave rewrites that file on exit, so a profile is skipped while Brave
+			# runs; the next rebuild with Brave closed picks it up.
+			imports = [
+				({ lib, ... }: {
+					home.activation.bravePushMessaging = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+						if ${pkgs.procps}/bin/pgrep -x brave >/dev/null; then
+							echo "brave is running: skipping the push messaging pref (rebuild with Brave closed to apply)"
+						else
+							for prefs in "$HOME"/.config/BraveSoftware/Brave-Browser/Default/Preferences \
+							             "$HOME"/.config/BraveSoftware/Brave-Browser-GPU/Default/Preferences; do
+								[ -f "$prefs" ] || continue
+								if [ "$(${pkgs.jq}/bin/jq '.brave.gcm.channel_status // false' "$prefs")" != true ]; then
+									tmp="$(mktemp)"
+									${pkgs.jq}/bin/jq '.brave.gcm.channel_status = true' "$prefs" > "$tmp" \
+										&& run mv "$tmp" "$prefs"
+								fi
+							done
+						fi
+					'';
+				})
+			];
+
 			programs.opencode = {
 				enable = true;
 				package = unstable.opencode; # 2.x; stable 26.05 is still on 1.15
@@ -475,6 +502,13 @@ in
 				# Plain-click links wait this long to rule out a double-click; we don't use double-click.
 				# Too low (e.g. 0.05) and a normal press/release no longer counts as a click.
 				click_interval = "0.2";
+				# Terminal bell (e.g. superbadger alerts): a high ping instead of the default droplet
+				# (bell.oga) — freedesktop's message-new-instant pitched up a fifth (1.5x), same length.
+				bell_path = "${pkgs.runCommand "bell-ping-high.oga" { nativeBuildInputs = [ pkgs.ffmpeg-headless ]; } ''
+					ffmpeg -loglevel error -i ${pkgs.sound-theme-freedesktop}/share/sounds/freedesktop/stereo/message-new-instant.oga \
+						-af "asetrate=48000*1.5,aresample=48000,atempo=1/1.5" -c:a libvorbis $out.oga
+					mv $out.oga $out
+				''}";
 			};
 			keybindings = {
 				"ctrl+shift+left" = "no_op";

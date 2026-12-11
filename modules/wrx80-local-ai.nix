@@ -215,7 +215,9 @@ let
 	# "nixllm" service and the two "nixllm double" instances; gpuIndex, when
 	# set, pins the process to one GPU via ROCR/HIP_VISIBLE_DEVICES so a
 	# double pair can each own a distinct 7900XTX.
-	mkNixllmLaunch = { port, modelFile ? modelF, gpuIndex ? null }: pkgs.writeShellScript "nixllm-launch" ''
+	# cfgFile / mmprojFile / portFile: a 'nixllm ui' card reads its own settings (cards/<id>/) instead
+	# of the global ones; portFile, when it exists, overrides port.
+	mkNixllmLaunch = { port, modelFile ? modelF, gpuIndex ? null, cfgFile ? configF, mmprojFile ? mmprojF, portFile ? null }: pkgs.writeShellScript "nixllm-launch" ''
 		set -euo pipefail
 
 		NIXLLM_HOST="${defHost}"
@@ -230,10 +232,13 @@ let
 		NIXLLM_SAMPLE_ARGS="--temp 0.7 --top-p 0.8 --top-k 20 --min-p 0 --presence-penalty 1.0"
 		NIXLLM_GPU_ORDER=""
 
-		if [ -f "${configF}" ]; then
+		if [ -f "${cfgFile}" ]; then
 			# shellcheck disable=SC1090
-			. "${configF}"
+			. "${cfgFile}"
 		fi
+		${lib.optionalString (portFile != null) ''
+		if [ -s "${portFile}" ]; then NIXLLM_PORT="$(tr -dc 0-9 < "${portFile}")"; fi
+		''}
 
 		DEVICE_ARGS=""
 		${if gpuIndex != null then ''
@@ -294,8 +299,8 @@ let
 		fi
 
 		MMPROJ_ARGS=""
-		if [ -s "${mmprojF}" ]; then
-			MP="$(cat "${mmprojF}")"
+		if [ -s "${mmprojFile}" ]; then
+			MP="$(cat "${mmprojFile}")"
 			if [ -f "$MP" ]; then
 				MMPROJ_ARGS="--mmproj $MP"
 			else
@@ -385,6 +390,56 @@ let
 		] ++ map (o: "nixllm-split-${o}.service") (lib.remove n (lib.attrNames splitInstances));
 		serviceConfig = {
 			ExecStart = mkNixllmLaunch { inherit (i) port; gpuIndex = i.gpu; };
+			User = "llm";
+			Group = "llm";
+			Restart = "on-failure";
+			RestartSec = 2;
+			TimeoutStopSec = 15;
+			SupplementaryGroups = [ "video" "render" ];
+			Environment = [
+				"VK_ICD_FILENAMES=/run/opengl-driver/share/vulkan/icd.d/radeon_icd.x86_64.json"
+			];
+		};
+	};
+
+	# ---- nixllm ui: per-card profiles (modules/nixllm-ui, modules/nixllm-profiles.nix)
+	# Each card runs one engine at a time: nixcard-llama-<id> (below) or nixstrata-<id> (nixstrata.nix,
+	# which reads the same card dir while cards/<id>/active exists). A card's files - profile.json, port,
+	# config, model, mmproj, strata.env - are written by the UI; the units read them at start, so the
+	# engines run on without it. The port is any in uiPortMin..uiPortMax (opened in the firewall).
+	cardsDir   = "${stateDir}/cards";
+	uiProfiles = "${stateDir}/profiles";
+	uiPortMin  = 8080;
+	uiPortMax  = 8099;
+	cardInstances = {
+		a = { gpu = 0; port = doublePortA; };
+		b = { gpu = 1; port = doublePortB; };
+	};
+	profilesJson = pkgs.writeText "nixllm-profiles.json"
+		(builtins.toJSON (import ./nixllm-profiles.nix { inherit modelsDir; }));
+	nixllmUi = pkgs.callPackage ./nixllm-ui/package.nix { portMin = uiPortMin; portMax = uiPortMax; };
+
+	# Every other llama.cpp unit (they want the same GPUs), the single Strata server (both GPUs) and the
+	# Strata instance on the same card. After= them too: when a start replaces one, the old one is
+	# stopped (VRAM, port freed) before this starts.
+	mkCardUnit = n: let i = cardInstances.${n}; others = [
+		"nixllm.service" "nixllm-single-a.service" "nixllm-single-b.service"
+		"nixllm-double-a.service" "nixllm-double-b.service"
+		"nixllm-split-a.service" "nixllm-split-b.service"
+		"nixstrata.service" "nixstrata-${n}.service"
+	]; in {
+		description = "llama.cpp server (nixllm ui, GPU ${toString i.gpu})";
+		conflicts = others;
+		after = others;
+		serviceConfig = {
+			ExecStart = mkNixllmLaunch {
+				inherit (i) port;
+				gpuIndex = i.gpu;
+				cfgFile = "${cardsDir}/${n}/config";
+				modelFile = "${cardsDir}/${n}/model";
+				mmprojFile = "${cardsDir}/${n}/mmproj";
+				portFile = "${cardsDir}/${n}/port";
+			};
 			User = "llm";
 			Group = "llm";
 			Restart = "on-failure";
@@ -1391,6 +1446,9 @@ EOF4
 
 							# the double proxy spreads one model over both ports: wrong with two engines
 							sudo systemctl stop nginx 2>/dev/null || true
+							# split's Strata half takes its port and settings from the global config, not
+							# from a card the UI set up earlier
+							rm -f ${cardsDir}/a/active ${cardsDir}/b/active
 							echo "nixllm: split - llama.cpp on gpu-$llama (:$lport), Strata on gpu-$strata (:$sport)"
 							sudo systemctl reset-failed "nixllm-split-$llama" "nixstrata-$strata" 2>/dev/null || true
 							# Conflicts= clears each card first: every other llama.cpp mode, and the Strata
@@ -1487,11 +1545,18 @@ EOF5
 						fi
 					fi
 					;;
+				ui)
+					exec ${lib.getExe nixllmUi} "$@"
+					;;
 				help|-h|--help)
 					banner
 					cat <<EOF
 
 nixllm - manage the llama.cpp server on this host
+
+  nixllm ui                    TUI: a profile (engine + model + settings) and a port per GPU,
+                                with live loading state; quit it and the engines keep running
+                                (profiles: /etc/nixllm/profiles.json + ${uiProfiles})
 
   nixllm start                 start the server (systemd) and wait for /health
   nixllm stop                  stop the server
@@ -1567,7 +1632,7 @@ EOF
 					cword=$COMP_CWORD
 				fi
 
-				local cmds="start stop restart status gpu-monitor tps headroom double single split load \
+				local cmds="ui start stop restart status gpu-monitor tps headroom double single split load \
 					backend swap context ctx parallel p think fa flash preset mmproj apikey \
 					pull models login logout help"
 
@@ -1623,9 +1688,12 @@ EOF
 	};
 in
 {
+	environment.etc."nixllm/profiles.json".source = profilesJson;
+
 	environment.systemPackages = (with pkgs; [
 		nixllmCli
 		nixllmCompletion
+		nixllmUi
 		libdrm.out
 		vulkan-tools   # vulkaninfo, vkcube - Vulkan backend diagnostics
 	]) ++ [ rocmSmiWrapped ];
@@ -1646,12 +1714,30 @@ in
 	# manual per-session routing, plus an nginx ip_hash proxy on doublePortInt
 	# for automatic client-IP-based sticky routing if you want it instead.
 	networking.firewall.allowedTCPPorts = [ defPortInt doublePortInt doublePortAInt doublePortBInt badgerPortInt ];
+	# 'nixllm ui' offers exactly this range for a card's port.
+	networking.firewall.allowedTCPPortRanges = [ { from = uiPortMin; to = uiPortMax; } ];
 
 	# State dir is group-writable by wheel so 'nixllm load/backend/pull' need no sudo.
 	systemd.tmpfiles.rules = [
 		"d ${stateDir} 0775 llm wheel -"
 		"d ${modelsDir} 0775 llm wheel -"
-	];
+		"d ${uiProfiles} 0775 llm wheel -"
+		"d ${cardsDir} 0775 llm wheel -"
+	] ++ map (n: "d ${cardsDir}/${n} 0775 llm wheel -") (lib.attrNames cardInstances);
+
+	# nixllm ui switches cards through sudo: exactly these systemctl calls, without a password (it
+	# calls the system profile's systemctl). nixstrata.nix grants the CLI's own calls.
+	security.sudo.extraRules = [{
+		users = [ "llm" ];
+		commands = map (command: { inherit command; options = [ "NOPASSWD" ]; })
+			(lib.concatMap (n: lib.concatMap (u: map (a: "/run/current-system/sw/bin/systemctl ${a} ${u}") [
+				"stop" "--no-block stop" "--no-block restart" "reset-failed"
+			]) [ "nixcard-llama-${n}" "nixstrata-${n}" ]) (lib.attrNames cardInstances));
+	}];
+
+	# nixllm ui: the llama.cpp half of each card (see mkCardUnit). Started by the UI, never at boot.
+	systemd.services.nixcard-llama-a = mkCardUnit "a";
+	systemd.services.nixcard-llama-b = mkCardUnit "b";
 
 	# Default Super Badger station map: gpu-a is GPU 0 (nixllm double's port
 	# ${doublePortA}), gpu-b is GPU 1 (port ${doublePortB}) — matches

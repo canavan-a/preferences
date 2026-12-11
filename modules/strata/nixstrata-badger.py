@@ -342,13 +342,28 @@ def station_stats(st, server, gpus, mem):
     return s
 
 
+def live_servers():
+    """servers keyed by the port each one serves now: the "port" its config holds (nixllm ui can move a card's
+    Strata off its default port; the config is rewritten at every start), else the one it was registered with."""
+    out = {}
+    for p, sv in servers.items():
+        try:
+            with open(sv["config"]) as f:
+                p = int(json.load(f).get("port", p))
+        except (OSError, ValueError, TypeError):
+            pass
+        out[p] = sv
+    return out
+
+
 def stats():
     gpus, mem = all_gpus(), meminfo()
-    running = {p for p, sv in servers.items() if active(sv["unit"])}
+    live = live_servers()
+    running = {p for p, sv in live.items() if active(sv["unit"])}
     out = {}
     for st in mapped_stations():
         if st["port"] in running:
-            out[st["name"]] = station_stats(st, servers[st["port"]], gpus, mem)
+            out[st["name"]] = station_stats(st, live[st["port"]], gpus, mem)
         else:
             out[st["name"]] = down_stats(st, gpus, mem)
     return out

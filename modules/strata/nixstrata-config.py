@@ -65,6 +65,16 @@ def hipblaslt_version() -> int | None:
 
 
 cfg_in = settings(state / "config")
+# nixllm ui: a card it set up (cards/<instance>/active) runs on that card's settings and port, written by the UI
+# from a profile; 'nixstrata double' / 'nixllm split' remove the marker and get the global config again.
+if instance is not None:
+    card = Path(os.environ.get("NIXSTRATA_CARDS", "/var/lib/nixllm/cards")) / instance
+    if (card / "active").exists():
+        cfg_in.update(settings(card / "strata.env"))
+        try:
+            inst_port = int((card / "port").read_text().strip())
+        except (OSError, ValueError):
+            pass
 catalog = json.loads(catalog_f.read_text())
 key = cfg_in.get("STRATA_MODEL", "")
 if not key:

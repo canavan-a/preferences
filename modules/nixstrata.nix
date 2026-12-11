@@ -43,6 +43,18 @@ let
 	# (nixstrata-a / -b) on the other. Each Strata instance stops only the split llama-server on its own card.
 	nixllmSplitUnit = n: "nixllm-split-${n}.service";
 
+	# nixllm ui (wrx80-local-ai.nix): while cards/<n>/active exists, nixstrata-<n> takes that card's port
+	# and its strata.env over the global config (nixstrata-config.py). 'nixstrata double' and
+	# 'nixllm split' remove the marker, so they run on their own settings and 8091/8092.
+	cardsDir = "/var/lib/nixllm/cards";
+	cardStart = n: defaultPort: pkgs.writeShellScript "nixstrata-${n}-start" ''
+		port=${toString defaultPort}
+		if [ -e ${cardsDir}/${n}/active ] && [ -s ${cardsDir}/${n}/port ]; then
+			port="$(${pkgs.coreutils}/bin/tr -dc 0-9 < ${cardsDir}/${n}/port)"
+		fi
+		exec ${python}/bin/python -m serve.server --engine strata --config ${stateDir}/strata-${n}.json --port "$port"
+	'';
+
 	# Models nixstrata can pull / use / delete. To add one, add an entry.
 	#   files:      every shard, as named in the repo (shard 1 first)
 	#   subdir:     the repo folder the shards are in, if not its top level (they still land flat in dir)
@@ -110,6 +122,7 @@ let
 	# ExecStartPre: settings -> strata.json / strata-<instance>.json (see strata/nixstrata-config.py).
 	writeConfig = instArgs: pkgs.writeShellScript "nixstrata-write-config" ''
 		export NIXSTRATA_HIPBLASLT_HEADER=${hipblasltHeader}
+		export NIXSTRATA_CARDS=${cardsDir}
 		exec ${python}/bin/python ${./strata/nixstrata-config.py} ${stateDir} ${catalogJson} ${strata} ${instArgs}
 	'';
 
@@ -314,6 +327,8 @@ let
 			double_start() {
 				local u p
 				[ -n "$(cfg_get STRATA_MODEL "")" ] || die "no model selected - run 'nixstrata use'"
+				# double runs on the global config and 8091/8092, not on cards 'nixllm ui' set up
+				rm -f ${cardsDir}/a/active ${cardsDir}/b/active
 				# Conflicts= stops nixllm and the single nixstrata for us
 				while read -r u p; do
 					case "$u" in nixstrata-*) ;; *) continue ;; esac
@@ -736,6 +751,8 @@ let
 in
 {
 	environment.systemPackages = [ nixstrataCli strata ];
+	# nixllm ui reads it to tell whether a Strata profile's model is downloaded
+	environment.etc."nixstrata/catalog.json".source = catalogJson;
 
 	# The shared expert arena of nixstrata double: RAM-backed, sized for the largest catalog
 	# model's arena (tmpfs only uses what is written; the cleanup above empties it).
@@ -785,6 +802,7 @@ in
 					"+${pkgs.coreutils}/bin/chown llm:llm ${arenaDir}"
 					"${writeConfig "${n} ${toString i.gpu} ${toString i.port} ${arenaDir}"}"
 				];
+				ExecStart = cardStart n i.port;
 				ExecStopPost = arenaCleanup;
 			};
 		};
