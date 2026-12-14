@@ -126,6 +126,7 @@ in
 		goose
 		ungoogled-chromium
 		stripe-cli
+		antigravity-cli
 	]
 	# The super-badger terminal client (`superbadger`). Guarded so a flake.lock
 	# still pinned to a super-badger rev from before the TUI existed evaluates
@@ -190,6 +191,7 @@ in
 	};
 
 	users.users.nixos.extraGroups = [ "video" "dialout" ];
+
 		
 	home-manager.users.nixos = {
 			systemd.user.tmpfiles.rules = [
