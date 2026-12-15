@@ -16,10 +16,9 @@ let
 	modelsRoot = "/var/lib/nixllm/models";
 	port       = 8080;
 	# Super Badger: strata/nixstrata-control.py owns the public badger port (always on) and
-	# serves the command list; station metrics pass through it to whichever adapter is up on
-	# the localhost-only adapter port - nixllm's while Strata is stopped, or
-	# strata/nixstrata-badger.py while a Strata server runs (same station map, so the station
-	# names gpu-a, gpu-b, ... stay put whichever backend serves them).
+	# serves the command list; station metrics pass through it to strata/nixstrata-badger.py
+	# on the localhost-only adapter port, always on, for Strata and llama.cpp stations alike
+	# (nixllm's station map, so gpu-a, gpu-b, ... stay put whichever engine serves them).
 	badgerPort        = 9999;
 	badgerAdapterPort = 9997;   # keep in step with wrx80-local-ai.nix's
 	badgerStationMap  = "/var/lib/nixllm/badger-stations";
@@ -581,7 +580,7 @@ let
 					echo "model   : $(cfg_get STRATA_MODEL "(none - run 'nixstrata use')")"
 					echo "context : $(cfg_get STRATA_CTX "(model default)")"
 					echo "gpus    : $(cfg_get STRATA_GPUS "0,1") (single; double pins one per instance)"
-					echo "badger  : http://0.0.0.0:${toString badgerPort}  (control $(systemctl is-active nixstrata-control || true), strata adapter $(systemctl is-active nixstrata-badger || true); nixllm's station map)"
+					echo "badger  : http://0.0.0.0:${toString badgerPort}  (control $(systemctl is-active nixstrata-control || true), metrics adapter $(systemctl is-active nixstrata-badger || true); nixllm's station map)"
 					echo "monitor : $(cfg_get STRATA_API_MONITOR off)"
 					if [ -s "$API_KEY_F" ]; then echo "apikey  : set"; fi
 					while read -r u p; do
@@ -818,22 +817,21 @@ in
 		};
 
 		# Super Badger Station Standard API on the localhost adapter port, with nixllm's station
-		# map (nixstrata-control passes metrics requests here). Wanted by every Strata server;
-		# ExecStartPre stops nixllm's adapter to free the port, and when no Strata server is left
-		# this one exits cleanly and OnSuccess= starts nixllm's again. Not Conflicts=: systemd
-		# applies that when a start of nixllm's adapter is queued (a rebuild queues one), before
-		# its ExecCondition can skip it, so this one was stopped and nothing served the port.
+		# map (nixstrata-control passes metrics requests here). Always on: it serves llama.cpp
+		# stations (nixllm ui cards, split, start, double) from their /metrics + /slots, and
+		# Strata stations from Strata's /metrics, with VRAM, power, temps and RAM for both.
+		# It replaced nixllm's socat adapter (nixllm-badger-api), which is gone.
 		nixstrata-badger = {
-			description = "Super Badger station endpoint for nixstrata (stands in for nixllm-badger-api)";
-			after = [ "nixllm-badger-api.service" ];
-			unitConfig.OnSuccess = [ "nixllm-badger-api.service" ];
+			description = "Super Badger station endpoint (llama.cpp and Strata stations)";
+			wantedBy = [ "multi-user.target" ];
+			after = [ "network.target" ];
 			path = [ pkgs.systemd ];
 			serviceConfig = {
-				ExecStartPre = "+${pkgs.systemd}/bin/systemctl stop nixllm-badger-api.service";
 				ExecStart = "${python}/bin/python ${./strata/nixstrata-badger.py} ${toString badgerAdapterPort} ${stateDir} ${share} ${strata}/libexec/strata/strata ${badgerStationMap} ${lib.escapeShellArgs badgerServers}";
 				User = "llm";
 				Group = "llm";
-				Restart = "on-failure";
+				SupplementaryGroups = [ "video" "render" ];
+				Restart = "always";
 				RestartSec = 2;
 			};
 		};

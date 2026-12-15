@@ -1,13 +1,11 @@
 """Super Badger front for this box's badger port: nixstrata's commands, plus the station metrics passed through.
 
-Always on, unlike the two metrics adapters, which take turns as Strata starts and stops (nixllm's socat adapter
-while it is stopped, strata/nixstrata-badger.py while it runs). Both now listen on a localhost-only port and this
-process owns the public one, so Super Badger keeps one URL and one key, and a command that starts or stops Strata
-does not cut its own connection when the adapters swap.
+Always on, like the metrics adapter (strata/nixstrata-badger.py, which serves llama.cpp and Strata stations alike)
+behind it on a localhost-only port. This process owns the public one, so Super Badger keeps one URL and one key.
 
   GET  /commands         the command list (super-badger's docs/command-spec.md), built from 'nixstrata state'
   POST /commands/<path>  run one; its output streams back as NDJSON {"log": ...} lines, then {"ok", "message"}
-  GET  anything else     passed through to the running metrics adapter (502 while neither is up)
+  GET  anything else     passed through to the metrics adapter (502 while it is down)
 
 Every command runs the nixstrata CLI with fixed arguments (no shell) and NIXSTRATA_YES=1 to answer its prompts.
 One runs at a time (409 for another), and it runs detached from the request: a client that hangs up mid-start

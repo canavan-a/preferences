@@ -1871,32 +1871,9 @@ in
 	};
 	systemd.services.nginx.wantedBy = lib.mkForce [ ];
 
-	# Super Badger Station Standard API adapter - replaces the old plain GPU
-	# JSON dump; reached through nixstrata-control on :9999, it listens on
-	# 127.0.0.1:${badgerAdapterPort}. GET any path returns {"<station>": {"gpu_temp_c":..,
-	# "gpu_util_pct":.., "tokens_per_sec":..}} for every station in
-	# ${badgerStationMapF} (see 'nixllm badger map'). Optional Bearer auth via
-	# ${badgerApiKeyF} ('nixllm badger apikey').
-	systemd.services.nixllm-badger-api = {
-		description = "Super Badger Station Standard API adapter";
-		wantedBy = [ "multi-user.target" ];
-		serviceConfig = {
-			# Skip (not fail) while any Strata server runs: nixstrata-badger serves the port then (a
-			# rebuild starts this one for multi-user.target). nixstrata-badger stops this one when it
-			# starts, and its OnSuccess starts this again once the last Strata server stops.
-			ExecCondition = pkgs.writeShellScript "nixllm-badger-api-condition" ''
-				! ${pkgs.systemd}/bin/systemctl is-active --quiet nixstrata.service nixstrata-a.service nixstrata-b.service
-			'';
-			ExecStart = "${pkgs.socat}/bin/socat TCP-LISTEN:${badgerAdapterPort},fork,reuseaddr,bind=127.0.0.1 EXEC:${badgerHttp}";
-			# socat exits 143 on SIGTERM (stopped by nixstrata-badger): a clean stop, not a failure
-			SuccessExitStatus = [ 143 ];
-			Restart = "on-failure";
-			RestartSec = 2;
-			User = "llm";
-			Group = "llm";
-			SupplementaryGroups = [ "video" "render" ];
-		};
-	};
+	# The Super Badger metrics adapter on 127.0.0.1:${badgerAdapterPort} is nixstrata.nix's
+	# nixstrata-badger (always on, llama.cpp and Strata stations alike, full stats). The old socat
+	# adapter (badgerHttp above, unit nixllm-badger-api) is no longer started.
 
 	# Started on demand by 'nixllm start' - deliberately not in multi-user.target.
 	systemd.services.nixllm = {

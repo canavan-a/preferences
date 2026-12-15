@@ -1,11 +1,11 @@
 """Super Badger Station Standard API for nixstrata: GET (any path) -> {"<station>": {"<key>": <number>, ...}}.
 
-Stands in for nixllm's badger adapter on the same port while a Strata server runs, with the same stations: the
-names come from nixllm's station map (one "NAME=PORT[:GPUINDEX]" per line, 'nixllm badger map ...'), so Super
-Badger sees gpu-a / gpu-b / ... whichever backend serves them. A station whose port a running Strata server
-serves gets that server's stats; any other mapped station is reported with "up": 0, as nixllm's adapter reports
-a station whose server is down. It ends itself once no Strata server is running (systemd then brings nixllm's
-adapter back). Each Strata station gathers:
+The box's one metrics adapter, always on (it replaced nixllm's socat adapter), so llama.cpp cards (nixllm ui,
+nixllm split) get the same full stats as Strata ones. Stations come from nixllm's station map (one
+"NAME=PORT[:GPUINDEX]" per line, 'nixllm badger map ...'), so Super Badger sees gpu-a / gpu-b / ... whichever
+engine serves them. A station whose port a running Strata server serves gets that server's stats; a station
+where a llama-server answers gets its /metrics + /slots numbers; any other is reported with "up": 0.
+Each Strata station gathers:
   - its server's GET /metrics (speed, expert cache hits/misses, drafts, totals)
   - its GPU (the map's GPUINDEX), or every GPU for a station without one, from amdgpu sysfs through Strata's own
     reader (serve/telemetry.py), numbered as HIP numbers them
@@ -277,7 +277,7 @@ def llama_live_tps(sport, slots):
 
 def down_stats(st, gpus, mem):
     """A mapped station no Strata server serves: a llama-server's numbers when one answers on its port (nixllm
-    split), else down (its nixllm server is stopped while Strata runs)."""
+    ui / split cards, nixllm start / double), else down (nothing is running there)."""
     m = llama_metrics(st["port"])
     if m is not None:
         generating, live = llama_live_tps(st["port"], llama_slots(st["port"]))
@@ -385,18 +385,5 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
-def exit_when_idle():
-    """Each nixstrata service starts this endpoint; it ends itself once none of them is running (checked twice,
-    so a single->double switch, which stops one before starting the others, does not end it). A clean exit
-    starts nixllm's adapter again (OnSuccess= in nixstrata.nix)."""
-    idle = 0
-    while True:
-        time.sleep(15)
-        idle = idle + 1 if not any(active(sv["unit"]) for sv in servers.values()) else 0
-        if idle >= 2:
-            os._exit(0)
-
-
-threading.Thread(target=exit_when_idle, daemon=True).start()
 # localhost only: strata/nixstrata-control.py owns the public badger port and passes metrics requests here
 ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
