@@ -231,6 +231,8 @@ let
 		NIXLLM_REASONING="off"
 		NIXLLM_SAMPLE_ARGS="--temp 0.7 --top-p 0.8 --top-k 20 --min-p 0 --presence-penalty 1.0"
 		NIXLLM_GPU_ORDER=""
+		# "off": serve without the API key (a nixllm ui card whose profile sets llama.apiKey = "off")
+		NIXLLM_API_KEY="on"
 
 		if [ -f "${cfgFile}" ]; then
 			# shellcheck disable=SC1090
@@ -309,7 +311,7 @@ let
 		fi
 
 		APIKEY_ARGS=""
-		if [ -s "${apiKeyF}" ]; then
+		if [ "$NIXLLM_API_KEY" != off ] && [ -s "${apiKeyF}" ]; then
 			APIKEY_ARGS="--api-key-file ${apiKeyF}"
 		fi
 

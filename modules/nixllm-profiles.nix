@@ -68,27 +68,31 @@ in
 		};
 	};
 
-	# OS-Software Heretic v2: refusals judged by an LLM (17/208), the most credible measurement. Shard 2
-	# is the PLE table. No MTP flags: its model card doesn't say the MTP head is included.
-	"qwen4-abl-heretic" = {
-		description = "Qwen4-35B-A3B Uncensored Heretic v2 (OS-Software UD-IQ4_XS), 64K context";
+	# OS-Software Heretic v3 (the v2 repo was renamed; its files are gone): refusals judged by an LLM,
+	# the most credible measurement. Shard 1 is the weights (20.5 GB, all on the GPU); shard 2 is the PLE
+	# table (11.5 GB), read from disk on demand (llama.cpp --lazy-mode auto), not in VRAM. 128K context
+	# leaves ~3.4 GB of VRAM free. The MTP head (blk.40.nextn) is included but not turned on yet.
+	# --cache-reuse is left out: llama.cpp disables it for this model. No API key on its card.
+	"qwen4-heretic-v3" = {
+		description = "Qwen4-35B-A3B Uncensored Heretic v3 (OS-Software UD-IQ4_XS), 128K context, no API key";
 		engine = "llama";
 		llama = {
-			model = "${modelsDir}/Qwen4-35B-A3B-Uncensored-Heretic-v2-UD-IQ4_XS-00001-of-00002.gguf";
+			model = "${modelsDir}/Qwen4-35B-A3B-Uncensored-Heretic-v3-UD-IQ4_XS-00001-of-00002.gguf";
 			backend = "vulkan";
-			ctx = 65536;
+			ctx = 131072;
 			ngl = 999;
 			flashAttn = "on";
 			parallel = 1;
 			reasoning = "full";
 			sampleArgs = qwenThinking;
-			extraArgs = "--cache-type-k q8_0 --cache-type-v q8_0 -ub 1024 --cache-reuse 256";
+			extraArgs = "--cache-type-k q8_0 --cache-type-v q8_0 -ub 1024";
+			apiKey = "off";
 		};
 		download = {
-			repo = "OS-Software/Qwen4-35B-A3B-Uncensored-Heretic-v2-GGUF";
+			repo = "OS-Software/Qwen4-35B-A3B-Uncensored-Heretic-v3-GGUF";
 			files = [
-				"Qwen4-35B-A3B-Uncensored-Heretic-v2-UD-IQ4_XS-00001-of-00002.gguf"
-				"Qwen4-35B-A3B-Uncensored-Heretic-v2-UD-IQ4_XS-00002-of-00002.gguf"
+				"Qwen4-35B-A3B-Uncensored-Heretic-v3-UD-IQ4_XS-00001-of-00002.gguf"
+				"Qwen4-35B-A3B-Uncensored-Heretic-v3-UD-IQ4_XS-00002-of-00002.gguf"
 			];
 		};
 	};

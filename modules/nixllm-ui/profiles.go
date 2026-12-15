@@ -22,6 +22,7 @@ type LlamaSpec struct {
 	Reasoning  string `json:"reasoning"`
 	SampleArgs string `json:"sampleArgs"`
 	ExtraArgs  string `json:"extraArgs"`
+	APIKey     string `json:"apiKey,omitempty"` // "off": no API key on this card (default: the box key, if set)
 }
 
 // StrataSpec is a Strata profile: the STRATA_* settings nixstrata-config.py reads.

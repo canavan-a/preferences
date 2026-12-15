@@ -116,6 +116,9 @@ func llamaConfig(l *LlamaSpec) string {
 	set("NIXLLM_REASONING", l.Reasoning)
 	set("NIXLLM_SAMPLE_ARGS", l.SampleArgs)
 	set("NIXLLM_EXTRA_ARGS", l.ExtraArgs)
+	if l.APIKey == "off" {
+		set("NIXLLM_API_KEY", "off")
+	}
 	return b.String()
 }
 
