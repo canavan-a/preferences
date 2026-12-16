@@ -70,19 +70,19 @@ in
 
 	# OS-Software Heretic v3 (the v2 repo was renamed; its files are gone): refusals judged by an LLM,
 	# the most credible measurement. Shard 1 is the weights (20.5 GB, all on the GPU); shard 2 is the PLE
-	# table (11.5 GB), read from disk on demand (llama.cpp --lazy-mode auto), not in VRAM. Context is 256K:
+	# table (11.5 GB), read from disk on demand (llama.cpp --lazy-mode auto), not in VRAM. Context is 192K, down from 256K to leave room for MTP:
 	# 128K left 3.1 GiB of VRAM free. Per token, 10 attention layers keep a q8_0 KV cache (~10.9 KB) plus
 	# indexer keys (~2.5 KB at f16); the other 30 layers are recurrent, fixed size. Worst case 256K adds
 	# ~1.9 GiB (attention mask included), leaving ~1.2 GiB; 320K would leave ~0.25 GiB. The MTP head
 	# (blk.40.nextn) is included and turned on (--spec-type draft-mtp, 2 draft tokens), as on satellite.
 	# --cache-reuse is left out: llama.cpp disables it for this model. No API key on its card.
 	"qwen4-heretic-v3" = {
-		description = "Qwen4-35B-A3B Uncensored Heretic v3 (OS-Software UD-IQ4_XS), MTP on, 256K context, no API key";
+		description = "Qwen4-35B-A3B Uncensored Heretic v3 (OS-Software UD-IQ4_XS), MTP on, 192K context, no API key";
 		engine = "llama";
 		llama = {
 			model = "${modelsDir}/Qwen4-35B-A3B-Uncensored-Heretic-v3-UD-IQ4_XS-00001-of-00002.gguf";
 			backend = "vulkan";
-			ctx = 262144;
+			ctx = 196608;
 			ngl = 999;
 			flashAttn = "on";
 			parallel = 1;
