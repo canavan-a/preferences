@@ -74,10 +74,10 @@ in
 	# 128K left 3.1 GiB of VRAM free. Per token, 10 attention layers keep a q8_0 KV cache (~10.9 KB) plus
 	# indexer keys (~2.5 KB at f16); the other 30 layers are recurrent, fixed size. Worst case 256K adds
 	# ~1.9 GiB (attention mask included), leaving ~1.2 GiB; 320K would leave ~0.25 GiB. The MTP head
-	# (blk.40.nextn) is included but not turned on yet; llama.cpp ignores the whole layer until it is.
+	# (blk.40.nextn) is included and turned on (--spec-type draft-mtp, 2 draft tokens), as on satellite.
 	# --cache-reuse is left out: llama.cpp disables it for this model. No API key on its card.
 	"qwen4-heretic-v3" = {
-		description = "Qwen4-35B-A3B Uncensored Heretic v3 (OS-Software UD-IQ4_XS), 256K context, no API key";
+		description = "Qwen4-35B-A3B Uncensored Heretic v3 (OS-Software UD-IQ4_XS), MTP on, 256K context, no API key";
 		engine = "llama";
 		llama = {
 			model = "${modelsDir}/Qwen4-35B-A3B-Uncensored-Heretic-v3-UD-IQ4_XS-00001-of-00002.gguf";
@@ -88,7 +88,7 @@ in
 			parallel = 1;
 			reasoning = "full";
 			sampleArgs = qwenThinking;
-			extraArgs = "--cache-type-k q8_0 --cache-type-v q8_0 -ub 1024";
+			extraArgs = "--cache-type-k q8_0 --cache-type-v q8_0 --spec-type draft-mtp --spec-draft-n-max 2 -ub 1024";
 			apiKey = "off";
 		};
 		download = {
