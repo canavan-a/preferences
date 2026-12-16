@@ -516,6 +516,9 @@ in
 				"ctrl+shift+left" = "no_op";
 				"ctrl+shift+right" = "no_op";
 				"ctrl+backspace" = "send_text all \\x17";
+				# Copy the mouse selection if there is one; otherwise pass ctrl+shift+c on to the
+				# program (as CSI 99;6u), so TUIs like superbadger can copy their own selection.
+				"ctrl+shift+c" = "copy_or_noop";
 			};
 			# Alt+click opens links on press, skipping the click_interval wait (also works inside TUIs).
 			extraConfig = ''
