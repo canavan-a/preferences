@@ -173,6 +173,14 @@ in
 	# clients reach it directly, as on superchat (modules/superchat.nix).
 	networking.firewall.allowedUDPPorts = [ 8189 30000 ];
 
+	# SSH only on loopback: the Super Matrix relay dials out and forwards to
+	# localhost:22, so no LAN device can reach sshd directly.
+	services.openssh.openFirewall = false;
+	services.openssh.listenAddresses = [
+		{ addr = "127.0.0.1"; port = 22; }
+		{ addr = "[::1]"; port = 22; }
+	];
+
 	# services."open-lock" = {
 	# 	          enable       = true;
 	# 	          httpAddr     = ":8080";

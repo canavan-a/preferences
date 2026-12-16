@@ -14,6 +14,11 @@
 		mullvad.lockdown = true;
 		mullvad.allowLan = true;
 		web.enable = true;
+		# Per-reply output cap (plugin default 8192). Thinking tokens count
+		# against it: a compaction summary of a ~167K session on the 35B used
+		# all 8192 on reasoning and failed. 24K leaves room to think and still
+		# write the summary; compaction starts ~16K tokens earlier in return.
+		opencode.plugin.options.maxOutput = 24576;
 	};
 
 	# Super Matrix relay, as on neo. It dials out to the server, so it needs
