@@ -54,6 +54,106 @@
 		};
 	};
 
+	# Keep the relay connected whatever Mullvad does. Restart=always (in the
+	# relay module) only covers the process dying; when the tunnel comes up,
+	# drops or changes relay, the relay can stay running with its upstream
+	# connection gone and never dial back (seen on 2026-12-16). So:
+	#  - supermatrix-relay-check restarts it when it has no established
+	#    connection to port 443 off-box, or when it has fallen out of
+	#    Mullvad's split-tunnel exclusions. Run every 30s by a timer, it
+	#    restarts only after two misses in a row; run with "now" by the
+	#    watcher below, it restarts on the first miss.
+	#  - supermatrix-relay-mullvad-watch follows `mullvad status listen` and
+	#    runs the check ~10s after the tunnel settles as Connected or
+	#    Disconnected, so recovery takes seconds, not a minute.
+	# Neither depends on mullvad-daemon running: with the daemon down the
+	# exclusion test is skipped and the connection test still runs. The relay
+	# is never stopped when Mullvad stops (no partOf/bindsTo on the daemon).
+	systemd.services.supermatrix-relay-check = let
+		check = pkgs.writeShellScript "supermatrix-relay-check" ''
+			PATH=${lib.makeBinPath [ pkgs.coreutils pkgs.gnugrep pkgs.gawk pkgs.iproute2 pkgs.systemd pkgs.mullvad ]}
+			state=/run/supermatrix-relay-check/misses
+			systemctl is-active -q supermatrix-relay || exit 0   # stopped or restarting: not ours to fix
+			pid=$(systemctl show -p MainPID --value supermatrix-relay)
+			[ "''${pid:-0}" -gt 0 ] || exit 0
+			# Give a freshly started relay 45s to dial in.
+			started=$(systemctl show -p ActiveEnterTimestampMonotonic --value supermatrix-relay)
+			now=$(awk '{printf "%d", $1 * 1000000}' /proc/uptime)
+			[ $(( (now - started) / 1000000 )) -ge 45 ] || exit 0
+
+			problem=""
+			if ! ss -tnpH state established '( dport = :443 )' | grep -v '127\.0\.0\.1\|\[::1\]' | grep -q "pid=$pid,"; then
+				problem="no upstream connection"
+			elif list=$(mullvad split-tunnel list 2>/dev/null) && ! printf '%s\n' "$list" | grep -qx "$pid"; then
+				problem="not excluded from the Mullvad tunnel"
+			fi
+
+			if [ -z "$problem" ]; then echo 0 > "$state"; exit 0; fi
+			misses=$(( $(cat "$state" 2>/dev/null || echo 0) + 1 ))
+			echo "$misses" > "$state"
+			if [ "''${1:-}" = now ] || [ "$misses" -ge 2 ]; then
+				echo "supermatrix-relay: $problem (miss $misses), restarting"
+				echo 0 > "$state"
+				systemctl restart supermatrix-relay
+			else
+				echo "supermatrix-relay: $problem (miss $misses), checking again next run"
+			fi
+		'';
+	in {
+		description = "Restart supermatrix-relay if it lost its upstream or its Mullvad exclusion";
+		serviceConfig = {
+			Type = "oneshot";
+			ExecStart = "${check}";
+			RuntimeDirectory = "supermatrix-relay-check";
+			RuntimeDirectoryPreserve = true;
+		};
+	};
+	systemd.services."supermatrix-relay-check-now" = {
+		description = "supermatrix-relay check, restarting on the first miss";
+		serviceConfig = {
+			Type = "oneshot";
+			ExecStart = "${config.systemd.services.supermatrix-relay-check.serviceConfig.ExecStart} now";
+			RuntimeDirectory = "supermatrix-relay-check";
+			RuntimeDirectoryPreserve = true;
+		};
+	};
+	systemd.timers.supermatrix-relay-check = {
+		wantedBy = [ "timers.target" ];
+		timerConfig = {
+			OnBootSec = "2min";
+			OnUnitActiveSec = "30s";
+			AccuracySec = "5s";
+		};
+	};
+	systemd.services.supermatrix-relay-mullvad-watch = {
+		description = "Check supermatrix-relay whenever the Mullvad tunnel changes state";
+		wantedBy = [ "multi-user.target" ];
+		after = [ "mullvad-daemon.service" ];
+		path = [ pkgs.mullvad pkgs.systemd pkgs.coreutils ];
+		script = ''
+			last=""
+			mullvad status listen | while IFS= read -r line; do
+				case "$line" in
+					Connected*) cur=Connected ;;
+					Disconnected*) cur=Disconnected ;;
+					*) continue ;;
+				esac
+				[ "$cur" = "$last" ] && continue
+				first=$([ -z "$last" ] && echo y)
+				last=$cur
+				[ -n "$first" ] && continue   # the state at start, not a change
+				echo "tunnel now $cur, checking the relay in 10s"
+				( sleep 10; systemctl start --no-block supermatrix-relay-check-now ) &
+			done
+		'';
+		# Exits when mullvad-daemon stops; keep retrying until it is back.
+		serviceConfig = {
+			Restart = "always";
+			RestartSec = 5;
+		};
+		startLimitIntervalSec = 0;
+	};
+
 	# services.superbadger.web's static web-client port (default listenAddr
 	# ":8081" — see super-badger's module.nix).
 	networking.firewall.allowedTCPPorts = [ 8081 ];
