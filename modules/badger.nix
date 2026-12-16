@@ -159,6 +159,26 @@
 		startLimitIntervalSec = 0;
 	};
 
+	# Resolve the relay's server without DNS. Lookups go through
+	# systemd-resolved (the Mullvad module turns it on), which is not excluded
+	# from the tunnel, so with lockdown on and the tunnel down the relay could
+	# not resolve its server even though its own traffic is let out. Pinning
+	# the name in /etc/hosts needs no network and sends no query to any third
+	# party. The A record is DNS-only (see modules/supermatrix.nix); if that
+	# server's IP changes, update it here too or the relay will not connect.
+	networking.hosts."13.184.85.196" = [ "aidan.supermatrix.io" ];
+
+	# If no link has DNS, resolved uses FallbackDNS, which left unset means
+	# systemd's built-in list (Cloudflare, Google, Quad9). Use only Quad9.
+	# With the tunnel up Mullvad's own DNS on wg0-mullvad takes priority, and
+	# with it down lockdown blocks these, so they only answer if lockdown is
+	# ever turned off.
+	services.resolved.settings.Resolve.FallbackDNS = [
+		"9.9.9.9#dns.quad9.net"
+		"149.112.112.112#dns.quad9.net"
+		"2620:fe::fe#dns.quad9.net"
+	];
+
 	# services.superbadger.web's static web-client port (default listenAddr
 	# ":8081" — see super-badger's module.nix).
 	networking.firewall.allowedTCPPorts = [ 8081 ];
