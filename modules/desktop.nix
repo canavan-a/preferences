@@ -244,43 +244,43 @@ in
 						npm = "@ai-sdk/openai-compatible";
 						name = "nixllm (llama.cpp)";
 						options.baseURL = "https://llm.acanavan.com/v1";
-						models."Qwen3.8-27B-Q4_K_M.gguf" = { name = "Qwen3 27B"; };
+						models."Qwen3.8-27B-Q4_K_M.gguf" = { name = "Qwen3 27B"; attachment = false; modalities = { input = [ "text" ]; output = [ "text" ]; }; };
 					};
 					provider."home-nixllm" = {
 						npm = "@ai-sdk/openai-compatible";
 						name = "nixllm (local)";
 						options.baseURL = "http://nixllm:8080/v1";
-						models."Qwen3.8-27B-Q4_K_M.gguf" = { name = "Local Qwen"; };
+						models."Qwen3.8-27B-Q4_K_M.gguf" = { name = "Local Qwen"; attachment = false; modalities = { input = [ "text" ]; output = [ "text" ]; }; };
 					};
 					provider."home-nixllm-ip" = {
 						npm = "@ai-sdk/openai-compatible";
 						name = "nixllm (local IP)";
 						options.baseURL = "http://192.168.2.149:8080/v1";
-						models."Qwen3.8-27B-Q4_K_M.gguf" = { name = "Local Qwen (IP)"; };
+						models."Qwen3.8-27B-Q4_K_M.gguf" = { name = "Local Qwen (IP)"; attachment = false; modalities = { input = [ "text" ]; output = [ "text" ]; }; };
 					};
 					provider."home-nixllm-a" = {
 						npm = "@ai-sdk/openai-compatible";
 						name = "nixllm (double A / GPU 0)";
 						options.baseURL = "http://nixllm:8091/v1";
-						models."Qwen3.8-27B-Q4_K_M.gguf" = { name = "Local Qwen (GPU A)"; };
+						models."Qwen3.8-27B-Q4_K_M.gguf" = { name = "Local Qwen (GPU A)"; attachment = false; modalities = { input = [ "text" ]; output = [ "text" ]; }; };
 					};
 					provider."home-nixllm-b" = {
 						npm = "@ai-sdk/openai-compatible";
 						name = "nixllm (double B / GPU 1)";
 						options.baseURL = "http://nixllm:8092/v1";
-						models."Qwen3.8-27B-Q4_K_M.gguf" = { name = "Local Qwen (GPU B)"; };
+						models."Qwen3.8-27B-Q4_K_M.gguf" = { name = "Local Qwen (GPU B)"; attachment = false; modalities = { input = [ "text" ]; output = [ "text" ]; }; };
 					};
 					provider."home-nixllm-ip-a" = {
 						npm = "@ai-sdk/openai-compatible";
 						name = "nixllm (double A / GPU 0, IP)";
 						options.baseURL = "http://192.168.2.149:8091/v1";
-						models."Qwen3.8-27B-Q4_K_M.gguf" = { name = "Local Qwen (IP A)"; };
+						models."Qwen3.8-27B-Q4_K_M.gguf" = { name = "Local Qwen (IP A)"; attachment = false; modalities = { input = [ "text" ]; output = [ "text" ]; }; };
 					};
 					provider."home-nixllm-ip-b" = {
 						npm = "@ai-sdk/openai-compatible";
 						name = "nixllm (double B / GPU 1, IP)";
 						options.baseURL = "http://192.168.2.149:8092/v1";
-						models."Qwen3.8-27B-Q4_K_M.gguf" = { name = "Local Qwen (IP B)"; };
+						models."Qwen3.8-27B-Q4_K_M.gguf" = { name = "Local Qwen (IP B)"; attachment = false; modalities = { input = [ "text" ]; output = [ "text" ]; }; };
 					};
 				};
 			};
