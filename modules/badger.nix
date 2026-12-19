@@ -281,25 +281,21 @@
 					options.baseURL = "http://nixllm:8092/v1";
 					models."qwen3-vl-30b-a3b" = { name = "Qwen3-VL 30B-A3B (main, vision)"; attachment = true; modalities = { input = [ "text" "image" ]; output = [ "text" ]; }; };
 				};
-				# Image OUTPUT: opencode 2's experimental_image_generate tool (offered to every agent while an
-				# image model exists) renders through wrx's comfy-images bridge (imagegen.nix: OpenAI Images
-				# API -> 'nixllm img gen' on whatever ComfyUI profile is loaded; 503 when none is). The tool
-				# saves the PNG on this box and posts an "Image generation" notice that super-badger turns
-				# into an image in the chat. Image models only exist in opencode 2's own provider format
-				# (`providers`, plural - the v1 `provider` entries above can't say type = "image").
-				# The bridge has no auth; the key only keeps the SDK from refusing a keyless provider.
-				providers."wrx-comfy" = {
-					name = "ComfyUI (wrx)";
-					package = "@opencode/ai/providers/openai-compatible/images";
-					settings = { baseURL = "http://nixllm:8195/v1"; apiKey = "unused"; };
-					models.comfy = {
-						type = "image";
-						name = "ComfyUI on wrx (loaded profile)";
-						capabilities = { input = [ "text" ]; output = [ "image" ]; };
-					};
-				};
-				experimental.image_generate.model = "wrx-comfy/comfy";
+				# Image OUTPUT: opencode 2's own image tool, offered while an image model exists. Its model
+				# is set up in the super-badger app (Settings -> Tools -> Image generation), not here: the
+				# super-badger plugin registers it in opencode, and switching it off there removes it. For
+				# wrx's comfy-images bridge (imagegen.nix: OpenAI Images API -> 'nixllm img gen' on whatever
+				# ComfyUI profile is loaded; 503 when none is): URL http://nixllm:8195/v1, model "comfy".
+				# Don't also declare an image model here: one in this config would stay offered whatever
+				# the app says.
 			};
 		};
 	};
+
+	# 16 GiB swapfile on the ext4 root (the hardware config has no swap
+	# partition). NixOS creates the file on first activation.
+	swapDevices = [ {
+		device = "/var/lib/swapfile";
+		size = 16 * 1024; # MiB
+	} ];
 }
