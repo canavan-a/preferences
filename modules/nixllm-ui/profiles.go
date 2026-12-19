@@ -63,6 +63,20 @@ type ComfySpec struct {
 	Shift     float64     `json:"shift,omitempty"` // ModelSamplingAuraFlow shift
 	ExtraArgs string      `json:"extraArgs"`       // ComfyUI flags, e.g. --lowvram
 	Files     []ComfyFile `json:"files"`
+	// Megapixels is the input scale of the edit graph (family qwen-image-edit).
+	Megapixels float64 `json:"megapixels,omitempty"`
+	// Edit is the optional second spec behind 'nixllm img edit' (family qwen-image-edit + its own
+	// files); gen/remix use the main spec. Only meaningful on the top-level comfy spec.
+	Edit *ComfySpec `json:"edit,omitempty"`
+}
+
+// allFiles is the spec's files plus those of its edit sub-spec.
+func (c *ComfySpec) allFiles() []ComfyFile {
+	out := append([]ComfyFile{}, c.Files...)
+	if c.Edit != nil {
+		out = append(out, c.Edit.Files...)
+	}
+	return out
 }
 
 type Download struct {
@@ -304,7 +318,7 @@ func llamaStatus(p Profile) string {
 }
 
 func comfyStatus(p Profile, cfg Config) string {
-	for _, f := range p.Comfy.Files {
+	for _, f := range p.Comfy.allFiles() {
 		if _, err := os.Stat(filepath.Join(cfg.ComfyDir, "models", f.Dir, filepath.Base(f.File))); err != nil {
 			return "missing " + f.Dir + "/" + filepath.Base(f.File) + " (d: download)"
 		}
@@ -325,7 +339,7 @@ func downloadCommand(p Profile) string {
 		}
 	}
 	if (p.Engine == "comfy" || p.Engine == "imaging") && p.Comfy != nil {
-		for _, f := range p.Comfy.Files {
+		for _, f := range p.Comfy.allFiles() {
 			parts = append(parts, "nixllm img fetch "+shQuote(f.Repo)+" "+shQuote(f.File)+" "+shQuote(f.Dir))
 		}
 	}
