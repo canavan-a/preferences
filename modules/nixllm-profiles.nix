@@ -73,6 +73,34 @@ in
 		comfy = zimageTurbo // { extraArgs = "--disable-smart-memory --reserve-vram 9"; };
 	};
 
+	# The other layout: a VL model AS the main chat model (native image input, no sidecar handoff), alone
+	# on its card. Qwen3-VL-30B-A3B (MoE, 3B active: fast like Qwen4-35B-A3B). Official Q4_K_M 18.55 GB +
+	# F16 mmproj 1.08 GB (Qwen's repo, not unsloth's: unsloth names it plain mmproj-F16.gguf, which would
+	# clash in the shared models dir). KV at q8_0: 48 layers x 4 KV heads x 128 = ~52 KB/token -> 48K is
+	# ~2.5 GB; with ~1-1.5 GB of compute + vision buffers that is ~23.5 of the card's 25.7 GB. Raise ctx if
+	# the VRAM bar has room (64K ~ +0.9 GB). OpenCode: home-nixllm-vl-b (desktop.nix) when it runs on gpu-b.
+	# Weaker at agentic coding than the Qwen3.8 / Qwen4 text models - that is the trade for native vision.
+	"qwen3-vl-30b-a3b" = {
+		description = "Qwen3-VL 30B-A3B Instruct Q4_K_M + mmproj F16 (vision, main chat), 48K context";
+		engine = "llama";
+		llama = {
+			model  = "${modelsDir}/Qwen3VL-30B-A3B-Instruct-Q4_K_M.gguf";
+			mmproj = "${modelsDir}/mmproj-Qwen3VL-30B-A3B-Instruct-F16.gguf";
+			backend = "vulkan";
+			ctx = 49152;
+			ngl = 999;
+			flashAttn = "on";
+			parallel = 1;
+			reasoning = "off";
+			sampleArgs = "--temp 0.7 --top-p 0.8 --top-k 20 --min-p 0 --presence-penalty 1.5";
+			extraArgs = "--cache-type-k q8_0 --cache-type-v q8_0";
+		};
+		download = {
+			repo = "Qwen/Qwen3-VL-30B-A3B-Instruct-GGUF";
+			files = [ "Qwen3VL-30B-A3B-Instruct-Q4_K_M.gguf" "mmproj-Qwen3VL-30B-A3B-Instruct-F16.gguf" ];
+		};
+	};
+
 	# What runs on the llama.cpp card of 'nixllm split' today (/var/lib/nixllm/config, 2026-12-08).
 	"qwen3.8-27b" = {
 		description = "Qwen3.8 27B dense, abliterated (Huihui UD-Q4_K_XL), 220K context";

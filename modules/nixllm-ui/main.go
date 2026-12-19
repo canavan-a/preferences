@@ -35,11 +35,21 @@ func main() {
 	flag.IntVar(&cfg.PortMin, "port-min", pmin, "lowest port offered")
 	flag.IntVar(&cfg.PortMax, "port-max", pmax, "highest port offered")
 	flag.BoolVar(&cfg.Demo, "demo", false, "fake cards, change nothing (to try the UI anywhere)")
+	var applies applyFlags
+	flag.Var(&applies, "apply", "no TUI: put a profile on a card, `card=profile[@port]` (repeatable; e.g. a=qwen3-vl-8b)")
+	wait := flag.Duration("wait", 0, "with -apply: wait up to this long for every card to be ready (0: don't wait)")
 	flag.Parse()
 
 	if cfg.PortMin > cfg.PortMax || cfg.PortMin < 1 {
 		fmt.Fprintln(os.Stderr, "nixllm ui: bad port range")
 		os.Exit(2)
+	}
+	if len(applies) > 0 {
+		if err := runApply(cfg, applies, *wait); err != nil {
+			fmt.Fprintln(os.Stderr, "nixllm ui:", err)
+			os.Exit(1)
+		}
+		return
 	}
 	if _, err := tea.NewProgram(newModel(cfg), tea.WithAltScreen()).Run(); err != nil {
 		fmt.Fprintln(os.Stderr, "nixllm ui:", err)

@@ -179,6 +179,7 @@ let
 			PROFILES_LOCAL="${uiProfiles}"
 			STANDALONE_PORT=${toString comfyPort}
 			SYSTEMCTL=/run/current-system/sw/bin/systemctl
+			NIXLLM=/run/current-system/sw/bin/nixllm   # 'pull' for the VLM's GGUFs, 'ui -apply' for imaging
 			TOKEN_F="''${XDG_CONFIG_HOME:-$HOME/.config}/nixllm/token"
 
 			usage() {
@@ -191,13 +192,16 @@ let
 			  nixllm img start <profile> [a|b|all] load it: a|b = ComfyUI on that card (127.0.0.1:<card port>),
 			                                       all (default) = standalone ComfyUI on 127.0.0.1:${toString comfyPort}, both cards
 			                                       (stops whatever llama.cpp/Strata runs there first)
-			  nixllm img stop [a|b|all]            stop it (default: all ComfyUI units)
-			  nixllm img status                    which ComfyUI runs, with which profile
+			                                       an "imaging" profile (VLM + ComfyUI on one card) needs a|b:
+			                                       the VLM takes the card port, ComfyUI 127.0.0.1:8189 (a) / 8190 (b)
+			  nixllm img stop [a|b|all]            stop it (default: all ComfyUI units; a card's VLM too)
+			  nixllm img status                    which ComfyUI (and imaging VLM) runs, with which profile
 			  nixllm img gen "<prompt>" [-o out.png] [-n "<negative>"] [-s seed] [-W px] [-H px] [-c a|b]
 			                                       one image through the loaded model's workflow
 			                                       (-c: that card's ComfyUI; default: first card up, else standalone)
 
-			The same profiles are in 'nixllm ui' (engine "comfy"). Downloads send HF_TOKEN or the
+			The same profiles are in 'nixllm ui' (engines "comfy" and "imaging"; 'nixllm imaging' is the
+			preset that also puts the chat LLM on gpu-b). Downloads send HF_TOKEN or the
 			'nixllm login' token when there is one (needed only for gated repos). Workflow override:
 			${comfyDir}/workflows/<family>.json (ComfyUI "Save (API format)" with %PROMPT% %NEG%
 			%SEED% %WIDTH% %HEIGHT% placeholders).
@@ -232,7 +236,7 @@ let
 				fi
 			}
 
-			# profile name -> the comfy-engine Profile JSON (Nix profiles win, as in the UI)
+			# profile name -> the comfy- or imaging-engine Profile JSON (Nix profiles win, as in the UI)
 			profile_json() {
 				local n="$1" j=""
 				if [ -f "$PROFILES_NIX" ]; then
@@ -242,9 +246,14 @@ let
 					j="$(jq -c --arg n "$n" '. + {name: $n}' "$PROFILES_LOCAL/$n.json")"
 				fi
 				[ -n "$j" ] || die "no profile '$n' (nixllm img list)"
-				[ "$(printf '%s' "$j" | jq -r .engine)" = comfy ] || die "profile '$n' is not an image-gen (comfy) profile"
+				case "$(printf '%s' "$j" | jq -r .engine)" in
+					comfy|imaging) ;;
+					*) die "profile '$n' is not an image-gen (comfy or imaging) profile" ;;
+				esac
 				printf '%s' "$j"
 			}
+
+			is_imaging() { [ "$(printf '%s' "$1" | jq -r .engine)" = imaging ]; }
 
 			fetch() {
 				local repo="$1" file="$2" dir="$3" out auth=() tok
@@ -261,9 +270,23 @@ let
 
 			spec_files() { jq -r '.comfy.files[] | [.repo, .file, .dir] | @tsv' ; }
 
+			# the VLM's GGUFs of an imaging profile: download.files land next to llama.model (as 'nixllm pull' does)
+			vlm_downloads() {
+				jq -r 'select(.engine == "imaging") | (.llama.model | sub("/[^/]*$"; "")) as $d
+					| .download as $dl | ($dl.files // [])[] | [$dl.repo, ., "\($d)/\(split("/") | last)"] | @tsv'
+			}
+
+			# ComfyUI files (models/<dir>/<file>), then for imaging the VLM's (absolute paths)
 			missing_files() {
-				jq -r '.comfy.files[] | [.dir, (.file | split("/") | last)] | @tsv' | while IFS=$'\t' read -r d f; do
+				local j; j="$(cat)"
+				printf '%s' "$j" | jq -r '.comfy.files[] | [.dir, (.file | split("/") | last)] | @tsv' | while IFS=$'\t' read -r d f; do
 					[ -s "$MODELS/$d/$f" ] || echo "$d/$f"
+				done
+				{
+					printf '%s' "$j" | jq -r 'select(.engine == "imaging") | .llama.model, (.llama.mmproj // empty)'
+					printf '%s' "$j" | vlm_downloads | cut -f3
+				} | sort -u | while read -r f; do
+					[ -s "$f" ] || echo "$f"
 				done
 			}
 
@@ -282,16 +305,20 @@ let
 
 				list)
 					{
-						[ -f "$PROFILES_NIX" ] && jq -r 'to_entries[] | select(.value.engine == "comfy") | .key' "$PROFILES_NIX"
+						[ -f "$PROFILES_NIX" ] && jq -r 'to_entries[] | select(.value.engine == "comfy" or .value.engine == "imaging") | .key' "$PROFILES_NIX"
 						for f in "$PROFILES_LOCAL"/*.json; do
-							if [ -f "$f" ] && [ "$(jq -r .engine "$f")" = comfy ]; then basename "$f" .json; fi
+							if [ -f "$f" ]; then
+								case "$(jq -r .engine "$f")" in comfy|imaging) basename "$f" .json ;; esac
+							fi
 						done
 						true
 					} 2>/dev/null | sort -u | while read -r n; do
 						p="$(profile_json "$n")"
 						miss="$(printf '%s' "$p" | missing_files | wc -l)"
-						printf '%-26s %-10s %-6s %s%s\n' "$n" "$(printf '%s' "$p" | jq -r .comfy.family)" \
-							"$(printf '%s' "$p" | jq -r .comfy.loader)" "$(printf '%s' "$p" | jq -r .description)" \
+						loader="$(printf '%s' "$p" | jq -r .comfy.loader)"
+						is_imaging "$p" && loader="$loader+vlm"
+						printf '%-26s %-10s %-9s %s%s\n' "$n" "$(printf '%s' "$p" | jq -r .comfy.family)" \
+							"$loader" "$(printf '%s' "$p" | jq -r .description)" \
 							"$([ "$miss" -gt 0 ] && echo "  [$miss file(s) missing: nixllm img pull $n]")"
 					done
 					;;
@@ -305,6 +332,10 @@ let
 					[ "$#" -eq 1 ] || die "usage: nixllm img pull <profile>"
 					p="$(profile_json "$1")"
 					printf '%s' "$p" | spec_files | while IFS=$'\t' read -r r f d; do fetch "$r" "$f" "$d"; done
+					# imaging: the VLM's GGUFs into nixllm's models dir ('nixllm pull' re-fetches whole files: skip what is there)
+					printf '%s' "$p" | vlm_downloads | while IFS=$'\t' read -r r f out; do
+						if [ -s "$out" ]; then echo "nixllm img: have $out"; else "$NIXLLM" pull "$r" "$f"; fi
+					done
 					;;
 
 				start)
@@ -313,6 +344,11 @@ let
 					p="$(profile_json "$name")"
 					miss="$(printf '%s' "$p" | missing_files)"
 					[ -z "$miss" ] || die "missing model files (nixllm img pull $name): $(printf '%s' "$miss" | tr '\n' ' ')"
+					if is_imaging "$p"; then
+						# two units, card files, station map: the UI's apply does all of it the same way
+						case "$target" in a|b) ;; *) die "an imaging profile goes on one card: nixllm img start $name a|b" ;; esac
+						exec "$NIXLLM" ui -apply "$target=$name"
+					fi
 					spec="$(printf '%s' "$p" | jq '.comfy')"
 					args="$(printf '%s' "$spec" | jq -r '.extraArgs // ""')"
 					case "$target" in
@@ -344,7 +380,11 @@ let
 				stop)
 					t="''${1:-all}"
 					for n in a b; do
-						if [ "$t" = all ] || [ "$t" = "$n" ]; then sudo "$SYSTEMCTL" stop "$(card_unit "$n")" || true; fi
+						if [ "$t" = all ] || [ "$t" = "$n" ]; then
+							sudo "$SYSTEMCTL" stop "$(card_unit "$n")" || true
+							# an imaging card's VLM goes with it
+							if [ "$(systemctl is-active "nixcard-vision-$n")" != inactive ]; then sudo "$SYSTEMCTL" stop "nixcard-vision-$n" || true; fi
+						fi
 					done
 					[ "$t" != all ] || sudo "$SYSTEMCTL" stop comfyui || true
 					;;
@@ -357,6 +397,13 @@ let
 							found=1
 							port="$(comfy_port "$n")"
 							printf 'gpu-%s  %-10s 127.0.0.1:%s  %s\n' "$n" active "$port" \
+								"$(jq -r '.name // "?"' "$CARDS/$n/profile.json" 2>/dev/null)"
+						fi
+						vs="$(systemctl is-active "nixcard-vision-$n" || true)"
+						if [ "$vs" != inactive ]; then
+							found=1
+							printf 'gpu-%s  %-10s 0.0.0.0:%s    VLM %s (%s)\n' "$n" "$vs" "$(card_port "$n")" \
+								"$(basename "$(cat "$CARDS/$n/vision/model" 2>/dev/null || echo '?')")" \
 								"$(jq -r '.name // "?"' "$CARDS/$n/profile.json" 2>/dev/null)"
 						fi
 					done

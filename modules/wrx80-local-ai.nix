@@ -1563,6 +1563,33 @@ EOF5
 				ui)
 					exec ${lib.getExe nixllmUi} "$@"
 					;;
+				imaging)
+					# Preset: gpu-a = image card (imaging-zimage-qwen3vl: Qwen3-VL on gpu-a's port + ComfyUI on
+					# 127.0.0.1:8189), gpu-b = the chat LLM alone. Same checks/files/units as 'nixllm ui'
+					# (its -apply mode). Chat profile: the argument, else the llama profile gpu-b runs now,
+					# else qwen3.8-27b.
+					img_prof="imaging-zimage-qwen3vl"
+					chat=""
+					wait_args=(-wait 20m)
+					for arg in "$@"; do
+						case "$arg" in
+							--no-wait) wait_args=() ;;
+							-h|--help)
+								echo "usage: nixllm imaging [chat-profile] [--no-wait]"
+								echo "  gpu-a <- $img_prof (VLM on its port + ComfyUI 127.0.0.1:8189), gpu-b <- chat-profile"
+								echo "  waits up to 20m for both to be ready unless --no-wait; 'nixllm ui' shows them"
+								exit 0 ;;
+							-*) echo "nixllm: imaging: unknown option $arg" >&2; exit 1 ;;
+							*) chat="$arg" ;;
+						esac
+					done
+					if [ -z "$chat" ]; then
+						chat="$(jq -r 'select(.engine == "llama") | .name // empty' ${cardsDir}/b/profile.json 2>/dev/null || true)"
+						[ -n "$chat" ] || chat="qwen3.8-27b"
+					fi
+					echo "nixllm: imaging preset - gpu-a: $img_prof, gpu-b: $chat"
+					exec ${lib.getExe nixllmUi} -apply "a=$img_prof" -apply "b=$chat" "''${wait_args[@]}"
+					;;
 				img)
 					# image generation: ComfyUI profiles and jobs (imagegen.nix)
 					exec nixllm-img "$@"
@@ -1578,6 +1605,10 @@ nixllm - manage the llama.cpp server on this host
                                 (profiles: /etc/nixllm/profiles.json + ${uiProfiles})
   nixllm img <cmd>              image generation on ComfyUI: list / pull / start <profile> [a|b|all] / gen "<prompt>"
                                 (FLUX.2 dev, Z-Image Turbo, Qwen-Image-2512; 'nixllm img help', also in 'nixllm ui')
+  nixllm imaging [chat-profile] preset: gpu-a = image card (Qwen3-VL on its port + ComfyUI Z-Image),
+                                gpu-b = the chat LLM (default: what gpu-b runs now); waits for both
+  nixllm ui -apply a=<profile> [-apply b=<profile>[@port]] [-wait 10m]
+                                the same as picking profiles in the TUI, without it
 
   nixllm start                 start the server (systemd) and wait for /health
   nixllm stop                  stop the server
@@ -1653,7 +1684,7 @@ EOF
 					cword=$COMP_CWORD
 				fi
 
-				local cmds="ui start stop restart status gpu-monitor tps headroom double single split load \
+				local cmds="ui imaging img start stop restart status gpu-monitor tps headroom double single split load \
 					backend swap context ctx parallel p think fa flash preset mmproj apikey \
 					pull models login logout help"
 

@@ -296,6 +296,14 @@ in
 						options.baseURL = "http://192.168.2.149:8091/v1";
 						models."qwen3-vl-8b" = { name = "Qwen3-VL 8B (vision, IP)"; attachment = true; modalities = { input = [ "text" "image" ]; output = [ "text" ]; }; };
 					};
+					# The other layout: a VL model as the main chat model on gpu-b (port 8092), the
+					# qwen3-vl-30b-a3b profile. Same port as home-nixllm-b; use this entry when gpu-b runs it.
+					provider."home-nixllm-vl-b" = {
+						npm = "@ai-sdk/openai-compatible";
+						name = "nixllm VL main (GPU B)";
+						options.baseURL = "http://nixllm:8092/v1";
+						models."qwen3-vl-30b-a3b" = { name = "Qwen3-VL 30B-A3B (main, vision)"; attachment = true; modalities = { input = [ "text" "image" ]; output = [ "text" ]; }; };
+					};
 				};
 			};
 		};
