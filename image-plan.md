@@ -26,12 +26,12 @@
 ## Current setup (facts, don't re-derive)
 
 **Box layout**
-- `badger` (this box, "nixos"): runs super-badger app + opencode-serve. No AMD GPU. Does no image work itself.
+- `galleon` (this box, "nixos", formerly named `badger` in the flake): runs super-badger app + opencode-serve. No AMD GPU. Does no image work itself.
 - `wrx` ("nixllm"): the image box. 2× RX 7900 XTX (24 GB each, gfx1100), built from the same
   `/etc/nixos` flake via `comfyui-nix`. Cards (imagegen.nix `cardInstances`): **gpu-a = HIP/KFD index 0,
   port 8091; gpu-b = index 1, port 8092**.
 - Card layout convention already baked into the files: **gpu-a = vision/imaging, gpu-b = main chat**
-  (nixllm-profiles.nix comments; badger.nix `home-nixllm-vision` → 8091, `home-nixllm-vl-b` → 8092).
+  (nixllm-profiles.nix comments; galleon.nix `home-nixllm-vision` → 8091, `home-nixllm-vl-b` → 8092).
   This plan keeps it: **Qwen4-35B-A3B on gpu-b (8092), image stack on gpu-a (8091).**
 
 **Ports / units on wrx** (verified in staged imagegen.nix + nixllm-profiles.nix)
@@ -304,7 +304,7 @@ Stage in /tmp, `sudo cp` the three files from /tmp/joi/nixedit into /etc/nixos/m
   in Phase 0) and test it **instead of the 20 GB fp8** (the fp8 profile may stay defined, unpulled). First port the 2509
   graph fixes (Design: `TextEncodeQwenImageEditPlus`, ~1 MP scale, `ModelSamplingAuraFlow`). Then instruction edits
   ("remove the hat", "make it night") as a T3 profile on gpu-a. Check wrx free disk first (~13 GB quant + ~9 GB encoder
-  if absent; badger's disk was just cleaned to ~48 G free, wrx unknown).
+  if absent; galleon's disk was just cleaned to ~48 G free, wrx unknown).
 - `-m` mask path on each family — **after fixing the LoadImage→MASK wiring** (see staged gap above).
 - Bridge: curl /v1/images/edits multipart + JSON shapes.
 - Commit + push to github.com/canavan-a/preferences (gh already authed as canavan-a, root).
@@ -405,6 +405,6 @@ Control:
   files are small; the edit GGUF (~13 GB; fp8 would be ~20 GB) and flux2 files are not.
 - /etc/nixos is root-owned, no backups — stage in /tmp, `sudo cp`, verify sizes, commit to git
   (push works) so history is the backup.
-- Don't declare an image model in badger.nix provider config (see its comments) — app Settings owns it.
-  badger.nix needs no change for this plan: `home-nixllm-vision` (8091), `home-nixllm-b`/`-vl-b` (8092)
+- Don't declare an image model in galleon.nix provider config (see its comments) — app Settings owns it.
+  galleon.nix needs no change for this plan: `home-nixllm-vision` (8091), `home-nixllm-b`/`-vl-b` (8092)
   and the comfy-images URL (:8195) already match the card layout.
