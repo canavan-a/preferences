@@ -30,6 +30,8 @@ let
 		reasoning = "off";
 		sampleArgs = "--temp 0.7 --top-p 0.8 --top-k 20 --min-p 0 --presence-penalty 1.5";
 		extraArgs = "--cache-type-k q8_0 --cache-type-v q8_0";
+		# No API key on its card (like qwen4-heretic-v3): super-badger's image decode calls it with none.
+		apiKey = "off";
 	};
 	qwen3vl8bDownload = {
 		repo = "Qwen/Qwen3-VL-8B-Instruct-GGUF";
