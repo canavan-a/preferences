@@ -133,6 +133,17 @@ in
 		download = qwen3vl8bDownload;
 		comfy = zimageTurbo // {
 			extraArgs = "--disable-smart-memory --reserve-vram 9 --disable-mmap";
+			# People realism (A/B 2026-12-19, fixed seed, "freckled woman, hard late-afternoon sun, 85mm,
+			# full body, hands visible"; hands were clean in every variant): shift 2 over 3 = denser, crisper
+			# skin/freckle texture at zero cost; of the LoRAs at 0.6, realgen_v2 gave the most pore/freckle detail
+			# while keeping the base identity+framing (RealisticSnapshot-Zimage-Turbov5 re-rolls the scene and
+			# drops the freckles; skin_texture_v45 is ~stock). Gen only: the edit sub-spec has its own LoRA.
+			# These LoRA files are civitai/manual downloads (no HF repo, so not in `files`): place them in
+			# /var/lib/comfyui/models/loras (curl -L "https://civitai.com/api/download/models/<versionId>?fileId=<id>"
+			# -o <name>.safetensors, as the llm user). Missing file => ComfyUI rejects the gen graph.
+			shift = 2.0;
+			lora = "realgen_v2.safetensors";
+			loraStrength = 0.6;
 			edit = qwenEditQ4km;
 		};
 	};
