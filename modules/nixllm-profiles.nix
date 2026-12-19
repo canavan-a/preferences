@@ -61,15 +61,21 @@ let
 
 	# Qwen-Image-Edit-2509 as a GGUF quant (QuantStack, checked 2026-12-19): Q4_K_M 13065746976 B = 12.2 GiB
 	# (Q4_K_S 12204309024 B, Q5_K_M 14934899232 B = 13.9 GiB). Loader "gguf" = UnetLoaderGGUF; the file goes
-	# in models/unet. Encoder + VAE are the Comfy-Org/Qwen-Image ones the 2512 profiles use. Steps/cfg/shift
-	# are ComfyUI's 2509 template (euler/simple, 40 steps, cfg 4, shift 3, CFGNorm); 'megapixels' is the
-	# input scale of the edit graph (width/height are unused there: the output follows the scaled input).
+	# in models/unet. Encoder + VAE are the Comfy-Org/Qwen-Image ones the 2512 profiles use.
+	# Defaults are the LIGHTNING path (measured 2026-12-19: the stock 40-step cfg-4 template took 17 min on
+	# wrx with the UNet partly CPU-offloaded; lightx2v's distilled LoRA cuts that to ~1-2 min):
+	# LoraLoaderModelOnly (editQwen graph, node "0") + 8 steps, cfg 1.0 (Lightning runs at cfg 1; the
+	# negative encode is then inert). Drop lora = "" for the stock 40-step/cfg-4 path (set steps/cfg back).
+	# 'megapixels' is the input scale of the edit graph (width/height are unused there: the output follows
+	# the scaled input).
 	qwenEditQ4km = {
 		family = "qwen-image-edit"; loader = "gguf"; clipType = "qwen_image";
 		unet = "Qwen-Image-Edit-2509-Q4_K_M.gguf";
 		clip = "qwen_2.5_vl_7b_fp8_scaled.safetensors";
 		vae = "qwen_image_vae.safetensors";
-		steps = 40; cfg = 4.0; sampler = "euler"; scheduler = "simple"; shift = 3.0;
+		lora = "Qwen-Image-Edit-2509-Lightning-4steps-V1.0-bf16.safetensors";
+		loraStrength = 1.0;
+		steps = 8; cfg = 1.0; sampler = "euler"; scheduler = "simple"; shift = 3.0;
 		megapixels = 1.0;
 		width = 1328; height = 1328;
 		extraArgs = "";
@@ -77,6 +83,7 @@ let
 			{ repo = "QuantStack/Qwen-Image-Edit-2509-GGUF"; file = "Qwen-Image-Edit-2509-Q4_K_M.gguf"; dir = "unet"; }
 			{ repo = "Comfy-Org/Qwen-Image"; file = "split_files/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors"; dir = "text_encoders"; }
 			{ repo = "Comfy-Org/Qwen-Image"; file = "split_files/vae/qwen_image_vae.safetensors"; dir = "vae"; }
+			{ repo = "lightx2v/Qwen-Image-Lightning"; file = "Qwen-Image-Edit-2509/Qwen-Image-Edit-2509-Lightning-4steps-V1.0-bf16.safetensors"; dir = "loras"; }
 		];
 	};
 in

@@ -206,7 +206,7 @@ let
 	editQwen = ''
 		{
 		  "1": ${loaderJq},
-		  "2": {class_type: "ModelSamplingAuraFlow", inputs: {model: ["1", 0], shift: ($s.shift // 3)}},
+		  "2": {class_type: "ModelSamplingAuraFlow", inputs: {model: (if ($s.lora // "") == "" then ["1", 0] else ["0", 0] end), shift: ($s.shift // 3)}},
 		  "3": {class_type: "CFGNorm", inputs: {model: ["2", 0], strength: 1}},
 		  "4": {class_type: "CLIPLoader", inputs: {clip_name: $s.clip, type: ($s.clipType // "qwen_image"), device: "default"}},
 		  "5": {class_type: "VAELoader", inputs: {vae_name: $s.vae}},
@@ -220,7 +220,9 @@ let
 		        sampler_name: $s.sampler, scheduler: $s.scheduler, denoise: $d}},
 		  "12": {class_type: "VAEDecode", inputs: {samples: ["11", 0], vae: ["5", 0]}},
 		  "13": {class_type: "SaveImage", inputs: {images: ["12", 0], filename_prefix: "nixllm"}}
-		} + (if $mask == "" then {} else {
+		} + (if ($s.lora // "") == "" then {} else {
+		  "0": {class_type: "LoraLoaderModelOnly", inputs: {model: ["1", 0], lora_name: $s.lora, strength_model: ($s.loraStrength // 1)}}
+		} end) + (if $mask == "" then {} else {
 		  "14": {class_type: "SetLatentNoiseMask", inputs: {samples: ["10", 0], mask: ["16", 0]}},
 		  "15": {class_type: "LoadImageMask", inputs: {image: $mask, channel: "red"}},
 		  "16": {class_type: "InvertMask", inputs: {mask: ["15", 0]}}
