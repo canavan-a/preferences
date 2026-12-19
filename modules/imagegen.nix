@@ -174,9 +174,139 @@ let
 	workflowDir = pkgs.linkFarm "nixllm-img-workflows"
 		(lib.mapAttrsToList (name: path: { name = "${name}.jq"; inherit path; }) workflowFiles);
 
+	# ---- edit / upscale graphs ------------------------------------------------------------------
+	# $img / $mask are uploaded file names for LoadImage ($mask "" = none), $d the denoise,
+	# $imgw / $imgh the input's pixel size (flux2's scheduler needs them), $w / $h the upscale
+	# target. The img2img families re-noise the encoded input; qwen-image-edit scales it to ~1 MP and
+	# conditions on it through TextEncodeQwenImageEditPlus (ComfyUI's 2509 template), re-synthesizing the frame.
+	# MASKS: white = keep, black = regenerate (what 'nixllm img help' says). ComfyUI's native convention is
+	# the opposite (SetLatentNoiseMask resamples where the mask is 1), so every graph reads the mask file
+	# with LoadImageMask (red channel) -> InvertMask before SetLatentNoiseMask.
+	editSimple = clipTypeJq: negJq: ''
+		{
+		  "1": ${loaderJq},
+		  "2": {class_type: "ModelSamplingAuraFlow", inputs: {model: ["1", 0], shift: ($s.shift // 3)}},
+		  "3": {class_type: "CLIPLoader", inputs: {clip_name: $s.clip, type: ${clipTypeJq}, device: "default"}},
+		  "4": {class_type: "VAELoader", inputs: {vae_name: $s.vae}},
+		  "5": {class_type: "CLIPTextEncode", inputs: {clip: ["3", 0], text: $prompt}},
+		  "6": ${negJq},
+		  "7": {class_type: "LoadImage", inputs: {image: $img}},
+		  "8": {class_type: "VAEEncode", inputs: {pixels: ["7", 0], vae: ["4", 0]}},
+		  "9": {class_type: "KSampler", inputs: {model: ["2", 0], positive: ["5", 0], negative: ["6", 0],
+		        latent_image: (if $mask == "" then ["8", 0] else ["12", 0] end), seed: $seed, steps: $s.steps, cfg: $s.cfg,
+		        sampler_name: $s.sampler, scheduler: $s.scheduler, denoise: $d}},
+		  "10": {class_type: "VAEDecode", inputs: {samples: ["9", 0], vae: ["4", 0]}},
+		  "11": {class_type: "SaveImage", inputs: {images: ["10", 0], filename_prefix: "nixllm"}}
+		} + (if $mask == "" then {} else {
+		  "12": {class_type: "SetLatentNoiseMask", inputs: {samples: ["8", 0], mask: ["14", 0]}},
+		  "13": {class_type: "LoadImageMask", inputs: {image: $mask, channel: "red"}},
+		  "14": {class_type: "InvertMask", inputs: {mask: ["13", 0]}}
+		} end)
+	'';
+	editQwen = ''
+		{
+		  "1": ${loaderJq},
+		  "2": {class_type: "ModelSamplingAuraFlow", inputs: {model: ["1", 0], shift: ($s.shift // 3)}},
+		  "3": {class_type: "CFGNorm", inputs: {model: ["2", 0], strength: 1}},
+		  "4": {class_type: "CLIPLoader", inputs: {clip_name: $s.clip, type: ($s.clipType // "qwen_image"), device: "default"}},
+		  "5": {class_type: "VAELoader", inputs: {vae_name: $s.vae}},
+		  "6": {class_type: "LoadImage", inputs: {image: $img}},
+		  "7": {class_type: "ImageScaleToTotalPixels", inputs: {image: ["6", 0], upscale_method: "lanczos", megapixels: ($s.megapixels // 1)}},
+		  "8": {class_type: "TextEncodeQwenImageEditPlus", inputs: {clip: ["4", 0], prompt: $prompt, vae: ["5", 0], image1: ["7", 0]}},
+		  "9": {class_type: "TextEncodeQwenImageEditPlus", inputs: {clip: ["4", 0], prompt: $neg, vae: ["5", 0], image1: ["7", 0]}},
+		  "10": {class_type: "VAEEncode", inputs: {pixels: ["7", 0], vae: ["5", 0]}},
+		  "11": {class_type: "KSampler", inputs: {model: ["3", 0], positive: ["8", 0], negative: ["9", 0],
+		        latent_image: (if $mask == "" then ["10", 0] else ["14", 0] end), seed: $seed, steps: $s.steps, cfg: $s.cfg,
+		        sampler_name: $s.sampler, scheduler: $s.scheduler, denoise: $d}},
+		  "12": {class_type: "VAEDecode", inputs: {samples: ["11", 0], vae: ["5", 0]}},
+		  "13": {class_type: "SaveImage", inputs: {images: ["12", 0], filename_prefix: "nixllm"}}
+		} + (if $mask == "" then {} else {
+		  "14": {class_type: "SetLatentNoiseMask", inputs: {samples: ["10", 0], mask: ["16", 0]}},
+		  "15": {class_type: "LoadImageMask", inputs: {image: $mask, channel: "red"}},
+		  "16": {class_type: "InvertMask", inputs: {mask: ["15", 0]}}
+		} end)
+	'';
+	editFlux2 = ''
+		{
+		  "1": ${loaderJq},
+		  "3": {class_type: "CLIPLoader", inputs: {clip_name: $s.clip, type: ($s.clipType // "flux2"), device: "default"}},
+		  "4": {class_type: "VAELoader", inputs: {vae_name: $s.vae}},
+		  "5": {class_type: "CLIPTextEncode", inputs: {clip: ["3", 0], text: $prompt}},
+		  "6": {class_type: "FluxGuidance", inputs: {conditioning: ["5", 0], guidance: ($s.guidance // 4)}},
+		  "7": {class_type: "LoadImage", inputs: {image: $img}},
+		  "8": {class_type: "VAEEncode", inputs: {pixels: ["7", 0], vae: ["4", 0]}},
+		  "9": {class_type: "KSamplerSelect", inputs: {sampler_name: $s.sampler}},
+		  "10": {class_type: "RandomNoise", inputs: {noise_seed: $seed}},
+		  "11": {class_type: "BasicGuider", inputs: {model: ["1", 0], conditioning: ["6", 0]}},
+		  "12": {class_type: "SamplerCustomAdvanced", inputs: {noise: ["10", 0], guider: ["11", 0],
+			sampler: ["9", 0], sigmas: ["14", 0], latent_image: (if $mask == "" then ["8", 0] else ["15", 0] end)}},
+		  "13": {class_type: "VAEDecode", inputs: {samples: ["12", 0], vae: ["4", 0]}},
+		  "14": {class_type: "Flux2Scheduler", inputs: {steps: $s.steps, width: $imgw, height: $imgh}},
+		  "18": {class_type: "SaveImage", inputs: {images: ["13", 0], filename_prefix: "nixllm"}}
+		} + (if $mask == "" then {} else {
+		  "15": {class_type: "SetLatentNoiseMask", inputs: {samples: ["8", 0], mask: ["17", 0]}},
+		  "16": {class_type: "LoadImageMask", inputs: {image: $mask, channel: "red"}},
+		  "17": {class_type: "InvertMask", inputs: {mask: ["16", 0]}}
+		} end)
+	'';
+	upscaleSimple = clipTypeJq: negJq: ''
+		{
+		  "1": ${loaderJq},
+		  "2": {class_type: "ModelSamplingAuraFlow", inputs: {model: ["1", 0], shift: ($s.shift // 3)}},
+		  "3": {class_type: "CLIPLoader", inputs: {clip_name: $s.clip, type: ${clipTypeJq}, device: "default"}},
+		  "4": {class_type: "VAELoader", inputs: {vae_name: $s.vae}},
+		  "5": {class_type: "CLIPTextEncode", inputs: {clip: ["3", 0], text: $prompt}},
+		  "6": ${negJq},
+		  "7": {class_type: "LoadImage", inputs: {image: $img}},
+		  "8": {class_type: "VAEEncode", inputs: {pixels: ["7", 0], vae: ["4", 0]}},
+		  "9": {class_type: "LatentUpscale", inputs: {samples: ["8", 0], width: $w, height: $h, upscale_method: "bislerp"}},
+		  "10": {class_type: "KSampler", inputs: {model: ["2", 0], positive: ["5", 0], negative: ["6", 0],
+		        latent_image: ["9", 0], seed: $seed, steps: $s.steps, cfg: $s.cfg,
+		        sampler_name: $s.sampler, scheduler: $s.scheduler, denoise: 0.35}},
+		  "11": {class_type: "VAEDecode", inputs: {samples: ["10", 0], vae: ["4", 0]}},
+		  "12": {class_type: "SaveImage", inputs: {images: ["11", 0], filename_prefix: "nixllm"}}
+		}
+	'';
+	upscaleFlux2 = ''
+		{
+		  "1": ${loaderJq},
+		  "3": {class_type: "CLIPLoader", inputs: {clip_name: $s.clip, type: ($s.clipType // "flux2"), device: "default"}},
+		  "4": {class_type: "VAELoader", inputs: {vae_name: $s.vae}},
+		  "5": {class_type: "CLIPTextEncode", inputs: {clip: ["3", 0], text: $prompt}},
+		  "6": {class_type: "FluxGuidance", inputs: {conditioning: ["5", 0], guidance: ($s.guidance // 4)}},
+		  "7": {class_type: "LoadImage", inputs: {image: $img}},
+		  "8": {class_type: "VAEEncode", inputs: {pixels: ["7", 0], vae: ["4", 0]}},
+		  "9": {class_type: "LatentUpscale", inputs: {samples: ["8", 0], width: $w, height: $h, upscale_method: "bislerp"}},
+		  "10": {class_type: "KSamplerSelect", inputs: {sampler_name: $s.sampler}},
+		  "11": {class_type: "RandomNoise", inputs: {noise_seed: $seed}},
+		  "12": {class_type: "BasicGuider", inputs: {model: ["1", 0], conditioning: ["6", 0]}},
+		  "13": {class_type: "SamplerCustomAdvanced", inputs: {noise: ["11", 0], guider: ["12", 0],
+			sampler: ["10", 0], sigmas: ["14", 0], latent_image: ["9", 0]}},
+		  "14": {class_type: "Flux2Scheduler", inputs: {steps: $s.steps, width: $w, height: $h}},
+		  "15": {class_type: "VAEDecode", inputs: {samples: ["13", 0], vae: ["4", 0]}},
+		  "16": {class_type: "SaveImage", inputs: {images: ["15", 0], filename_prefix: "nixllm"}}
+		}
+	'';
+	editWorkflows = {
+		"edit-zimage"          = editSimple ''($s.clipType // "lumina2")''
+			''{class_type: "ConditioningZeroOut", inputs: {conditioning: ["5", 0]}}'';
+		"edit-qwen-image"      = editSimple ''($s.clipType // "qwen_image")''
+			''{class_type: "CLIPTextEncode", inputs: {clip: ["3", 0], text: $neg}}'';
+		"edit-qwen-image-edit" = editQwen;
+		"edit-flux2"           = editFlux2;
+		"upscale-zimage"       = upscaleSimple ''($s.clipType // "lumina2")''
+			''{class_type: "ConditioningZeroOut", inputs: {conditioning: ["5", 0]}}'';
+		"upscale-qwen-image"   = upscaleSimple ''($s.clipType // "qwen_image")''
+			''{class_type: "CLIPTextEncode", inputs: {clip: ["3", 0], text: $neg}}'';
+		"upscale-flux2"        = upscaleFlux2;
+	};
+	editWorkflowFiles = lib.mapAttrs (name: body: pkgs.writeText "wfe-${name}.jq" body) editWorkflows;
+	editWorkflowDir = pkgs.linkFarm "nixllm-img-edit-workflows"
+		(lib.mapAttrsToList (name: path: { name = "${name}.jq"; inherit path; }) editWorkflowFiles);
+
 	nixllmImg = pkgs.writeShellApplication {
 		name = "nixllm-img";
-		runtimeInputs = with pkgs; [ curl coreutils gnugrep gnused jq systemd ];
+		runtimeInputs = with pkgs; [ curl coreutils gnugrep gnused jq systemd imagemagick ];
 		text = ''
 			COMFY_DIR="${comfyDir}"
 			ACTIVE_F="${comfyDir}/nixllm/active.json"   # the standalone unit's profile (wheel-writable dir)
@@ -203,9 +333,21 @@ let
 			                                       the VLM takes the card port, ComfyUI 127.0.0.1:8189 (a) / 8190 (b)
 			  nixllm img stop [a|b|all]            stop it (default: all ComfyUI units; a card's VLM too)
 			  nixllm img status                    which ComfyUI (and imaging VLM) runs, with which profile
-			  nixllm img gen "<prompt>" [-o out.png] [-n "<negative>"] [-s seed] [-W px] [-H px] [-c a|b]
+			  nixllm img gen "<prompt>" [-o out.png] [-n "<negative>"] [-s seed] [-W px] [-H px] [-U n] [-c a|b]
 			                                       one image through the loaded model's workflow
-			                                       (-c: that card's ComfyUI; default: first card up, else standalone)
+			                                       (-c: that card's ComfyUI; default: first card up, else standalone;
+			                                       -U: latent-upscale the result n times (default 2, max 4) with a
+			                                       light refine pass, e.g. 1024 -> 2048)
+			  nixllm img edit "<prompt>" -i in.png [-o out.png] [-n "<negative>"] [-d denoise] [-s seed] [-m mask.png] [-M edit|remix] [-c a|b]
+			                                       edit in.png through the loaded model: the qwen-image-edit family
+			                                       does instruction edits ("remove the hat", input scaled to ~1 MP),
+			                                       the other families img2img-remix it (-d defaults: 1 for
+			                                       qwen-image-edit, 0.6 else).
+			                                       A profile with an "edit" sub-spec (imaging-all) does instruction
+			                                       edits with it; -M remix (or giving -d) remixes with the main
+			                                       model instead (Z-Image img2img); -M edit insists on the edit model.
+			                                       -m mask.png: white = keep, black = regenerate (any image; its
+			                                       red channel counts - the graphs invert it for ComfyUI).
 
 			The same profiles are in 'nixllm ui' (engines "comfy" and "imaging"; 'nixllm imaging' is the
 			preset that also puts the chat LLM on gpu-b). Downloads send HF_TOKEN or the
@@ -275,7 +417,8 @@ let
 				mv "$out.part" "$out"
 			}
 
-			spec_files() { jq -r '.comfy.files[] | [.repo, .file, .dir] | @tsv' ; }
+			# every file of the profile: the main spec's, plus the edit sub-spec's (imaging-all)
+			spec_files() { jq -r '((.comfy.files // []) + (.comfy.edit.files // []))[] | [.repo, .file, .dir] | @tsv' ; }
 
 			# the VLM's GGUFs of an imaging profile: download.files land next to llama.model (as 'nixllm pull' does)
 			vlm_downloads() {
@@ -286,7 +429,7 @@ let
 			# ComfyUI files (models/<dir>/<file>), then for imaging the VLM's (absolute paths)
 			missing_files() {
 				local j; j="$(cat)"
-				printf '%s' "$j" | jq -r '.comfy.files[] | [.dir, (.file | split("/") | last)] | @tsv' | while IFS=$'\t' read -r d f; do
+				printf '%s' "$j" | jq -r '((.comfy.files // []) + (.comfy.edit.files // []))[] | [.dir, (.file | split("/") | last)] | @tsv' | sort -u | while IFS=$'\t' read -r d f; do
 					[ -s "$MODELS/$d/$f" ] || echo "$d/$f"
 				done
 				{
@@ -304,6 +447,59 @@ let
 				for u in "nixcard-llama-$n" "nixcard-vision-$n" "nixstrata-$n" "nixcard-comfy-$n"; do
 					sudo "$SYSTEMCTL" stop "$u" || true
 				done
+			}
+
+			# Which ComfyUI to talk to: -c a|b pins a card, else the first card that is up, else
+			# the standalone unit. Sets SPEC_F / PORT / UNIT; fails when nothing runs.
+			find_server() {
+				local card="$1" n
+				SPEC_F=""; PORT=""; UNIT=""
+				for n in ''${card:-a b}; do
+					if [ "$(systemctl is-active "$(card_unit "$n")")" = active ]; then
+						SPEC_F="$CARDS/$n/comfy.json"; PORT="$(comfy_port "$n")"; UNIT="$(card_unit "$n")"; return 0
+					fi
+				done
+				if [ -z "$card" ] && [ "$(systemctl is-active comfyui)" = active ]; then
+					SPEC_F="$ACTIVE_F"; PORT="$STANDALONE_PORT"; UNIT=comfyui; return 0
+				fi
+				return 1
+			}
+
+			# Submit one graph, wait for it, save its first output image to $3.
+			run_job() {
+				local base="$1" wf="$2" out="$3" resp id hist st img fn sub ty
+				# no -f: a 400 carries the node errors, which are the useful part
+				resp="$(jq -n --argjson p "$wf" '{prompt: $p}' | curl -sS -H 'Content-Type: application/json' -d @- "$base/prompt")" \
+					|| die "cannot reach $base/prompt"
+				id="$(printf '%s' "$resp" | jq -r '.prompt_id // empty' 2>/dev/null || true)"
+				[ -n "$id" ] || die "ComfyUI rejected the workflow: $(printf '%s' "$resp" | head -c 2000)"
+				echo "nixllm img: queued $id on $UNIT ..." >&2
+				while :; do
+					hist="$(curl -fsS --max-time 10 "$base/history/$id" || true)"
+					if [ -n "$hist" ] && [ "$(printf '%s' "$hist" | jq --arg i "$id" 'has($i)' 2>/dev/null)" = true ]; then break; fi
+					curl -fsS --max-time 10 "$base/system_stats" >/dev/null 2>&1 \
+						|| die "ComfyUI stopped answering while rendering (journalctl -u $UNIT)"
+					sleep 2
+				done
+				st="$(printf '%s' "$hist" | jq -r --arg i "$id" '.[$i].status.status_str // "?"')"
+				[ "$st" = success ] || die "job ended: $st $(printf '%s' "$hist" | jq -c --arg i "$id" '.[$i].status.messages // empty' | head -c 1500)"
+				# The three fields one at a time: read on a tab-separated line collapses the empty subfolder (tab is
+				# IFS whitespace), shifting "output" into it and leaving type empty, which /view answers with 400.
+				img="$(printf '%s' "$hist" | jq -c --arg i "$id" '[.[$i].outputs[]?.images[]?][0] // empty')"
+				[ -n "$img" ] || die "job finished without an image"
+				fn="$(jq -r '.filename // ""' <<<"$img")"
+				sub="$(jq -r '.subfolder // ""' <<<"$img")"
+				ty="$(jq -r '.type // "output"' <<<"$img")"
+				curl -fsS -G --data-urlencode "filename=$fn" --data-urlencode "subfolder=$sub" --data-urlencode "type=$ty" \
+					"$base/view" -o "$out"
+			}
+
+			# Upload a local file into ComfyUI's input dir; echoes the name LoadImage wants.
+			upload() {
+				local base="$1" f="$2" resp
+				resp="$(curl -fsS -F "image=@$f" -F "type=input" -F "overwrite=true" "$base/upload/image")" \
+					|| die "cannot upload $f to $base"
+				jq -r '.name' <<<"$resp"
 			}
 
 			cmd="''${1:-help}"; [ "$#" -gt 0 ] && shift
@@ -324,6 +520,7 @@ let
 						miss="$(printf '%s' "$p" | missing_files | wc -l)"
 						loader="$(printf '%s' "$p" | jq -r .comfy.loader)"
 						is_imaging "$p" && loader="$loader+vlm"
+						[ "$(printf '%s' "$p" | jq -r '.comfy.edit.family // empty')" = "" ] || loader="$loader+edit"
 						printf '%-26s %-10s %-9s %s%s\n' "$n" "$(printf '%s' "$p" | jq -r .comfy.family)" \
 							"$loader" "$(printf '%s' "$p" | jq -r .description)" \
 							"$([ "$miss" -gt 0 ] && echo "  [$miss file(s) missing: nixllm img pull $n]")"
@@ -422,9 +619,9 @@ let
 					;;
 
 				gen)
-					[ "$#" -ge 1 ] || die "usage: nixllm img gen \"<prompt>\" [-o out.png] [-n neg] [-s seed] [-W px] [-H px]"
+					[ "$#" -ge 1 ] || die "usage: nixllm img gen \"<prompt>\" [-o out.png] [-n neg] [-s seed] [-W px] [-H px] [-U n] [-c a|b]"
 					prompt="$1"; shift
-					out="./nixllm-$(date +%Y%m%d-%H%M%S).png"; neg=""; seed="$(( (RANDOM << 15) | RANDOM ))"; w=""; h=""; card=""
+					out="./nixllm-$(date +%Y%m%d-%H%M%S).png"; neg=""; seed="$(( (RANDOM << 15) | RANDOM ))"; w=""; h=""; card=""; up=""
 					while [ "$#" -gt 0 ]; do
 						case "$1" in
 							-o) out="$2"; shift 2 ;;
@@ -432,30 +629,21 @@ let
 							-s) seed="$2"; shift 2 ;;
 							-W) w="$2"; shift 2 ;;
 							-H) h="$2"; shift 2 ;;
+							-U) up="2"; if [ -n "''${2:-}" ] && [ "''${2#-}" = "$2" ]; then up="$2"; shift 2; else shift; fi ;;
 							-c) card="$2"; shift 2 ;;
 							*) die "unknown option $1" ;;
 						esac
 					done
 					case "$card" in ""|a|b) ;; *) die "-c takes a or b" ;; esac
 					is_num "$seed" || die "seed must be a non-negative integer"
-					# which server: -c a|b, else the first card that is up, else the standalone one
-					spec_f=""; port=""; unit=""
-					for n in ''${card:-a b}; do
-						if [ "$(systemctl is-active "$(card_unit "$n")")" = active ]; then
-							spec_f="$CARDS/$n/comfy.json"; port="$(comfy_port "$n")"; unit="$(card_unit "$n")"; break
-						fi
-					done
-					if [ -z "$port" ] && [ -z "$card" ] && [ "$(systemctl is-active comfyui)" = active ]; then
-						spec_f="$ACTIVE_F"; port="$STANDALONE_PORT"; unit=comfyui
-					fi
-					[ -n "$port" ] || die "no ComfyUI is running (nixllm img start <profile>)"
-					[ -s "$spec_f" ] || die "no model spec at $spec_f (start it with nixllm img start / nixllm ui)"
-					base="http://127.0.0.1:$port"
+					find_server "$card" || die "no ComfyUI is running (nixllm img start <profile>)"
+					[ -s "$SPEC_F" ] || die "no model spec at $SPEC_F (start it with nixllm img start / nixllm ui)"
+					base="http://127.0.0.1:$PORT"
 					curl -fsS --max-time 3 "$base/system_stats" >/dev/null || die "ComfyUI at $base is not answering yet"
 
-					fam="$(jq -r .family "$spec_f")"
-					[ -n "$w" ] || w="$(jq -r .width "$spec_f")"
-					[ -n "$h" ] || h="$(jq -r .height "$spec_f")"
+					fam="$(jq -r .family "$SPEC_F")"
+					[ -n "$w" ] || w="$(jq -r .width "$SPEC_F")"
+					[ -n "$h" ] || h="$(jq -r .height "$SPEC_F")"
 					{ is_num "$w" && is_num "$h"; } || die "width/height must be integers (got $w x $h)"
 					if [ -s "$COMFY_DIR/workflows/$fam.json" ]; then
 						wf="$(sed -e "s|%SEED%|$seed|g" -e "s|%WIDTH%|$w|g" -e "s|%HEIGHT%|$h|g" "$COMFY_DIR/workflows/$fam.json" \
@@ -463,34 +651,92 @@ let
 					else
 						jqf="${workflowDir}/$fam.jq"
 						[ -f "$jqf" ] || die "no workflow for family '$fam'"
-						wf="$(jq -n --argjson s "$(jq -c . "$spec_f")" --arg prompt "$prompt" --arg neg "$neg" \
+						wf="$(jq -n --argjson s "$(jq -c . "$SPEC_F")" --arg prompt "$prompt" --arg neg "$neg" \
 							--argjson seed "$seed" --argjson w "$w" --argjson h "$h" \
 							"$(cat "$jqf")")"
 					fi
-					# no -f: a 400 carries the node errors, which are the useful part
-					resp="$(jq -n --argjson p "$wf" '{prompt: $p}' | curl -sS -H 'Content-Type: application/json' -d @- "$base/prompt")" \
-						|| die "cannot reach $base/prompt"
-					id="$(printf '%s' "$resp" | jq -r '.prompt_id // empty' 2>/dev/null || true)"
-					[ -n "$id" ] || die "ComfyUI rejected the workflow: $(printf '%s' "$resp" | head -c 2000)"
-					echo "nixllm img: queued $id on $unit (seed $seed, ''${w}x$h) ..." >&2
-					while :; do
-						hist="$(curl -fsS --max-time 10 "$base/history/$id" || true)"
-						if [ -n "$hist" ] && [ "$(printf '%s' "$hist" | jq --arg i "$id" 'has($i)' 2>/dev/null)" = true ]; then break; fi
-						curl -fsS --max-time 10 "$base/system_stats" >/dev/null 2>&1 \
-							|| die "ComfyUI stopped answering while rendering (journalctl -u $unit)"
-						sleep 2
+					run_job "$base" "$wf" "$out"
+					if [ -n "$up" ]; then
+						is_num "$up" || die "-U takes an integer 1-4"
+						{ [ "$up" -ge 1 ] && [ "$up" -le 4 ]; } || die "-U takes an integer 1-4"
+						nw=$(( w * up )); nh=$(( h * up ))
+						{ [ "$nw" -le 4096 ] && [ "$nh" -le 4096 ]; } || die "upscaled ''${nw}x$nh exceeds 4096"
+						case "$fam" in
+							flux2) wfj=upscale-flux2 ;;
+							zimage|qwen-image) wfj="upscale-$fam" ;;
+							*) die "no upscale workflow for family '$fam'" ;;
+						esac
+						imgname="$(upload "$base" "$out")"
+						wf="$(jq -n --argjson s "$(jq -c . "$SPEC_F")" --arg prompt "$prompt" --arg neg "$neg" \
+							--argjson seed "$(( seed + 1 ))" --argjson w "$nw" --argjson h "$nh" --arg img "$imgname" \
+							"$(cat "${editWorkflowDir}/$wfj.jq")")"
+						run_job "$base" "$wf" "$out"
+						echo "nixllm img: upscaled ''${up}x -> ''${nw}x$nh" >&2
+					fi
+					echo "$out"
+					;;
+
+				edit)
+					[ "$#" -ge 1 ] || die "usage: nixllm img edit \"<prompt>\" -i in.png [-o out.png] [-n neg] [-d denoise] [-s seed] [-m mask.png] [-M edit|remix] [-c a|b]"
+					prompt="$1"; shift
+					img=""; out=""; neg=""; seed="$(( (RANDOM << 15) | RANDOM ))"; d=""; mask=""; card=""; mode=""
+					while [ "$#" -gt 0 ]; do
+						case "$1" in
+							-i) img="$2"; shift 2 ;;
+							-o) out="$2"; shift 2 ;;
+							-n) neg="$2"; shift 2 ;;
+							-d) d="$2"; shift 2 ;;
+							-s) seed="$2"; shift 2 ;;
+							-m) mask="$2"; shift 2 ;;
+							-M) mode="$2"; shift 2 ;;
+							-c) card="$2"; shift 2 ;;
+							*) die "unknown option $1" ;;
+						esac
 					done
-					st="$(printf '%s' "$hist" | jq -r --arg i "$id" '.[$i].status.status_str // "?"')"
-					[ "$st" = success ] || die "job ended: $st $(printf '%s' "$hist" | jq -c --arg i "$id" '.[$i].status.messages // empty' | head -c 1500)"
-					# The three fields one at a time: read on a tab-separated line collapses the empty subfolder (tab is
-					# IFS whitespace), shifting "output" into it and leaving type empty, which /view answers with 400.
-					img="$(printf '%s' "$hist" | jq -c --arg i "$id" '[.[$i].outputs[]?.images[]?][0] // empty')"
-					[ -n "$img" ] || die "job finished without an image"
-					fn="$(jq -r '.filename // ""' <<<"$img")"
-					sub="$(jq -r '.subfolder // ""' <<<"$img")"
-					ty="$(jq -r '.type // "output"' <<<"$img")"
-					curl -fsS -G --data-urlencode "filename=$fn" --data-urlencode "subfolder=$sub" --data-urlencode "type=$ty" \
-						"$base/view" -o "$out"
+					case "$card" in ""|a|b) ;; *) die "-c takes a or b" ;; esac
+					{ [ -n "$img" ] && [ -s "$img" ]; } || die "-i needs an existing image file"
+					{ [ -z "$mask" ] || [ -s "$mask" ]; } || die "-m needs an existing mask file"
+					is_num "$seed" || die "seed must be a non-negative integer"
+					find_server "$card" || die "no ComfyUI is running (nixllm img start <profile>)"
+					[ -s "$SPEC_F" ] || die "no model spec at $SPEC_F (start it with nixllm img start / nixllm ui)"
+					base="http://127.0.0.1:$PORT"
+					curl -fsS --max-time 3 "$base/system_stats" >/dev/null || die "ComfyUI at $base is not answering yet"
+					case "$mode" in ""|edit|remix) ;; *) die "-M takes edit or remix" ;; esac
+					# Which model edits: a profile's "edit" sub-spec (imaging-all: Qwen-Image-Edit beside Z-Image) wins
+					# unless the user asks for a remix (-M remix, or -d: a denoise strength is an img2img notion).
+					espec="$(jq -c . "$SPEC_F")"
+					if [ "$mode" != remix ] && { [ "$mode" = edit ] || [ -z "$d" ]; } && jq -e '.edit.unet' "$SPEC_F" >/dev/null 2>&1; then
+						espec="$(jq -c '.edit' "$SPEC_F")"
+					fi
+					fam="$(jq -r .family <<<"$espec")"
+					if [ "$mode" = edit ] && [ "$fam" != qwen-image-edit ]; then
+						die "the loaded profile cannot instruction-edit (family $fam): load imaging-all or qwen-image-edit-q4km (nixllm ui)"
+					fi
+					[ -n "$out" ] || out="./nixllm-edit-$(date +%Y%m%d-%H%M%S).png"
+					# Denoise defaults: the edit model re-synthesizes the whole frame (1); the other
+					# families remix the input, where 0.6 keeps the composition and changes the look.
+					if [ -z "$d" ]; then
+						case "$fam" in qwen-image-edit) d="1" ;; *) d="0.6" ;; esac
+					fi
+					case "$d" in *[!0-9.]*) die "denoise must be a number between 0 and 1" ;; esac
+					case "$fam" in
+						qwen-image-edit) wfj=edit-qwen-image-edit ;;
+						zimage) wfj=edit-zimage ;;
+						qwen-image) wfj=edit-qwen-image ;;
+						flux2) wfj=edit-flux2 ;;
+						*) die "no edit workflow for family '$fam'" ;;
+					esac
+					imgname="$(upload "$base" "$img")"
+					maskname=""
+					[ -z "$mask" ] || maskname="$(upload "$base" "$mask")"
+					# flux2's scheduler needs the input's pixel size; the other families take it from the image.
+					imgw=0; imgh=0
+					if [ "$fam" = flux2 ]; then read -r imgw imgh <<<"$(identify -format '%w %h' "$img")"; fi
+					wf="$(jq -n --argjson s "$espec" --arg prompt "$prompt" --arg neg "$neg" \
+						--argjson seed "$seed" --arg img "$imgname" --arg mask "$maskname" --argjson d "$d" \
+						--argjson imgw "$imgw" --argjson imgh "$imgh" --argjson w 0 --argjson h 0 \
+						"$(cat "${editWorkflowDir}/$wfj.jq")")"
+					run_job "$base" "$wf" "$out"
 					echo "$out"
 					;;
 

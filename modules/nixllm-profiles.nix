@@ -11,6 +11,9 @@
 #   engine = "imaging": image gen + image recognition on ONE card: a llama.cpp VLM (llama.*, with
 #                      llama.mmproj) on the card's port - the one OpenCode calls - plus ComfyUI (comfy.*)
 #                      on 127.0.0.1:8189 (gpu-a) / 8190 (gpu-b). Units nixcard-vision-<n> + nixcard-comfy-<n>.
+#                      comfy.edit (optional, a second ComfyUI spec: family qwen-image-edit + its own files) is the
+#                      instruction-edit model of 'nixllm img edit'; gen/remix use the main comfy.* spec.
+#                      comfy.files and comfy.edit.files are downloaded together (see "imaging-all").
 #   download:          what 'd' in the UI pulls when the model is missing (repo + files in it).
 { modelsDir }:
 let
@@ -45,12 +48,35 @@ let
 		clip = "qwen_3_4b.safetensors";
 		vae = "ae.safetensors";
 		steps = 8; cfg = 1.0; sampler = "res_multistep"; scheduler = "simple"; shift = 3.0;
-		width = 1024; height = 1024;
+		# OpenCode's image tool sends no size, so this default is what it gets: 1328 is still
+		# cheap for the 8-step turbo (and 'nixllm img gen -U 2' doubles it afterwards anyway).
+		width = 1328; height = 1328;
 		extraArgs = "";
 		files = [
 			{ repo = "Comfy-Org/Z-Image-Turbo"; file = "split_files/diffusion_models/z_image_turbo_bf16.safetensors"; dir = "diffusion_models"; }
 			{ repo = "Comfy-Org/Z-Image-Turbo"; file = "split_files/text_encoders/qwen_3_4b.safetensors"; dir = "text_encoders"; }
 			{ repo = "Comfy-Org/Z-Image-Turbo"; file = "split_files/vae/ae.safetensors"; dir = "vae"; }
+		];
+	};
+
+	# Qwen-Image-Edit-2509 as a GGUF quant (QuantStack, checked 2026-12-19): Q4_K_M 13065746976 B = 12.2 GiB
+	# (Q4_K_S 12204309024 B, Q5_K_M 14934899232 B = 13.9 GiB). Loader "gguf" = UnetLoaderGGUF; the file goes
+	# in models/unet. Encoder + VAE are the Comfy-Org/Qwen-Image ones the 2512 profiles use. Steps/cfg/shift
+	# are ComfyUI's 2509 template (euler/simple, 40 steps, cfg 4, shift 3, CFGNorm); 'megapixels' is the
+	# input scale of the edit graph (width/height are unused there: the output follows the scaled input).
+	qwenEditQ4km = {
+		family = "qwen-image-edit"; loader = "gguf"; clipType = "qwen_image";
+		unet = "Qwen-Image-Edit-2509-Q4_K_M.gguf";
+		clip = "qwen_2.5_vl_7b_fp8_scaled.safetensors";
+		vae = "qwen_image_vae.safetensors";
+		steps = 40; cfg = 4.0; sampler = "euler"; scheduler = "simple"; shift = 3.0;
+		megapixels = 1.0;
+		width = 1328; height = 1328;
+		extraArgs = "";
+		files = [
+			{ repo = "QuantStack/Qwen-Image-Edit-2509-GGUF"; file = "Qwen-Image-Edit-2509-Q4_K_M.gguf"; dir = "unet"; }
+			{ repo = "Comfy-Org/Qwen-Image"; file = "split_files/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors"; dir = "text_encoders"; }
+			{ repo = "Comfy-Org/Qwen-Image"; file = "split_files/vae/qwen_image_vae.safetensors"; dir = "vae"; }
 		];
 	};
 in
@@ -73,6 +99,25 @@ in
 		llama = qwen3vl8b;
 		download = qwen3vl8bDownload;
 		comfy = zimageTurbo // { extraArgs = "--disable-smart-memory --reserve-vram 9"; };
+	};
+
+	# THE gpu-a profile (target end-state): read + generate + edit with no swap-ins. Only the VLM stays in
+	# VRAM; ComfyUI (one job at a time, --disable-smart-memory) loads that job's UNet and drops it after, so
+	# Z-Image (gen / img2img remix) and Qwen-Image-Edit Q4_K_M (comfy.edit, instruction edits) never coexist:
+	# budget = VLM + the biggest single UNet + its activations. VLM trimmed to 8K context (-0.6 GiB KV;
+	# decode_image needs little); mmproj stays F16 for now (the Q8_0 trim, -0.6 GiB, is a later lever).
+	# Peak estimate ~22-22.7 of ~23.5 GiB: Phase 2 measures it (rocm-smi) and sets --reserve-vram from the
+	# measured VLM peak + 0.5 instead of the fixed 9. Edit input is scaled to ~1 MP in the graph.
+	# 'nixllm img edit' uses comfy.edit unless -M remix / -d is given; 'gen' and remix use comfy (Z-Image).
+	"imaging-all" = {
+		description = "gpu image card: Qwen3-VL 8B (8K ctx, card port) + Z-Image Turbo gen + Qwen-Image-Edit-2509 Q4_K_M edit";
+		engine = "imaging";
+		llama = qwen3vl8b // { ctx = 8192; };
+		download = qwen3vl8bDownload;
+		comfy = zimageTurbo // {
+			extraArgs = "--disable-smart-memory --reserve-vram 9";
+			edit = qwenEditQ4km;
+		};
 	};
 
 	# The other layout: a VL model AS the main chat model (native image input, no sidecar handoff), alone
@@ -244,8 +289,46 @@ in
 		};
 	};
 
+	# Qwen-Image-Edit-2509: instruction-based editing of an existing image ("remove the hat",
+	# "make it night", "swap the background") instead of a pure img2img remix. Same text encoder
+	# and VAE as qwen-image-2512. The edit model is the Q4_K_M GGUF (12.2 GiB: with the 9 GB encoder
+	# swapped out it sits in VRAM with room, and it is what imaging-all carries beside the VLM).
+	# Output size follows the input, scaled to ~1 MP; 'nixllm img edit' feeds it through
+	# TextEncodeQwenImageEditPlus (ComfyUI's 2509 template). qwen-image-edit-q4km is the same profile
+	# under the name the plan uses; qwen-image-edit-fp8 (~20 GB) is the optional full-size variant.
+	"qwen-image-edit" = {
+		description = "Qwen-Image-Edit-2509 GGUF Q4_K_M (12.2 GiB), instruction image editing, 40 steps cfg 4";
+		engine = "comfy";
+		comfy = qwenEditQ4km;
+	};
+	"qwen-image-edit-q4km" = {
+		description = "Qwen-Image-Edit-2509 GGUF Q4_K_M (12.2 GiB), instruction image editing, 40 steps cfg 4";
+		engine = "comfy";
+		comfy = qwenEditQ4km;
+	};
+	"qwen-image-edit-fp8" = {
+		description = "Qwen-Image-Edit-2509 fp8 (20 GB, too big beside the VLM), instruction image editing, 40 steps cfg 4";
+		engine = "comfy";
+		comfy = {
+			family = "qwen-image-edit"; loader = "unet"; clipType = "qwen_image";
+			unet = "qwen_image_edit_2509_fp8_e4m3fn.safetensors";
+			clip = "qwen_2.5_vl_7b_fp8_scaled.safetensors";
+			vae = "qwen_image_vae.safetensors";
+			steps = 40; cfg = 4.0; sampler = "euler"; scheduler = "simple"; shift = 3.1;
+			width = 1328; height = 1328;
+			extraArgs = "";
+			files = [
+				{ repo = "Comfy-Org/Qwen-Image-Edit"; file = "split_files/diffusion_models/qwen_image_edit_2509_fp8_e4m3fn.safetensors"; dir = "diffusion_models"; }
+				{ repo = "Comfy-Org/Qwen-Image"; file = "split_files/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors"; dir = "text_encoders"; }
+				{ repo = "Comfy-Org/Qwen-Image"; file = "split_files/vae/qwen_image_vae.safetensors"; dir = "vae"; }
+			];
+		};
+	};
+
 	# FLUX.2 dev: 32B, guidance-distilled. GGUF from city96 (Q4_K_M 20 GB fits the card once the 18 GB fp8
 	# Mistral encoder has run and been offloaded; Q8_0 is 35 GB, so ComfyUI streams part of it from RAM).
+	# Stays at 1024 native (20 GB model + 1536^2 activations are tight on 24 GB); 'nixllm img gen -U 2'
+	# renders 1024 then latent-upscales + refines to 2048.
 	"flux2-dev-q4km" = {
 		description = "FLUX.2 dev GGUF Q4_K_M (20 GB), 28 steps, guidance 4, 1024x1024";
 		engine = "comfy";
