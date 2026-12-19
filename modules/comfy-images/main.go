@@ -33,7 +33,8 @@ const (
 	maxN        = 4
 	minSide     = 256
 	maxSide     = 2048
-	maxGenBody  = 1 << 20 // generations requests are JSON prompts, not images
+	maxGenBody  = 64 << 20 // generations are JSON prompts, or with an input image (edit routing) a base64 image
+	maxFetch    = 32 << 20 // cap on an input image fetched from a URL
 	maxEditBody = 64 << 20 // edits carry the image(s) to edit
 )
 
@@ -50,6 +51,11 @@ type genRequest struct {
 	Size           string `json:"size"`
 	ResponseFormat string `json:"response_format"`
 	Seed           *int64 `json:"seed"` // not OpenAI's, but harmless to accept
+	// Edit routing: any input image sends the request through the edit pipeline (Qwen-Image-Edit
+	// + Lightning LoRA from the card's "edit" sub-spec) instead of text-to-image.
+	ImageB64 string   `json:"image_b64"` // bare base64 PNG/JPEG (a data: prefix is tolerated)
+	Image    string   `json:"image"`     // data: URL or http(s) URL
+	Strength *float64 `json:"strength"`  // optional denoise 0..1 (nixllm-img edit -d); unset = the edit default
 }
 
 type apiError struct {
@@ -145,6 +151,80 @@ func (s *server) renderEdit(ctx context.Context, prompt, img, mask string, seed 
 	return s.run(ctx, args)
 }
 
+// loadInputImage resolves the image of an edit-routed generations request to bytes. image_b64 wins
+// over image; ok is false when neither is set.
+func loadInputImage(ctx context.Context, req *genRequest) (data []byte, ok bool, err error) {
+	b64 := strings.TrimSpace(req.ImageB64)
+	if b64 == "" {
+		ref := strings.TrimSpace(req.Image)
+		switch {
+		case ref == "":
+			return nil, false, nil
+		case strings.HasPrefix(ref, "data:"):
+			b64 = ref
+		case strings.HasPrefix(ref, "http://") || strings.HasPrefix(ref, "https://"):
+			fctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+			defer cancel()
+			hr, err := http.NewRequestWithContext(fctx, http.MethodGet, ref, nil)
+			if err != nil {
+				return nil, true, fmt.Errorf("image url: %w", err)
+			}
+			resp, err := http.DefaultClient.Do(hr)
+			if err != nil {
+				return nil, true, fmt.Errorf("image url: %w", err)
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				return nil, true, fmt.Errorf("image url: HTTP %d", resp.StatusCode)
+			}
+			data, err = io.ReadAll(io.LimitReader(resp.Body, maxFetch+1))
+			if err != nil {
+				return nil, true, fmt.Errorf("image url: %w", err)
+			}
+			if len(data) > maxFetch {
+				return nil, true, fmt.Errorf("image url: larger than %d MB", maxFetch>>20)
+			}
+			return data, true, nil
+		default:
+			return nil, true, errors.New("image must be a data: URL or an http(s) URL (use image_b64 for bare base64)")
+		}
+	}
+	if strings.HasPrefix(b64, "data:") {
+		_, rest, found := strings.Cut(b64, ",")
+		if !found {
+			return nil, true, errors.New("malformed data: URL")
+		}
+		b64 = rest
+	}
+	b64 = strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\r' || r == ' ' {
+			return -1
+		}
+		return r
+	}, b64)
+	data, err = base64.StdEncoding.DecodeString(b64)
+	if err != nil {
+		data, err = base64.RawStdEncoding.DecodeString(strings.TrimRight(b64, "="))
+	}
+	if err != nil {
+		return nil, true, fmt.Errorf("image base64: %w", err)
+	}
+	return data, true, nil
+}
+
+// renderEditStrength runs the instruction-edit pipeline (-M edit pins the card's edit sub-spec, which
+// carries the Lightning LoRA, 8 steps, cfg 1); strength, when set, becomes the denoise (-d).
+func (s *server) renderEditStrength(ctx context.Context, prompt, img string, strength *float64, seed *int64) ([]byte, error) {
+	args := []string{"edit", prompt, "-i", img, "-M", "edit"}
+	if strength != nil {
+		args = append(args, "-d", strconv.FormatFloat(*strength, 'f', -1, 64))
+	}
+	if seed != nil && *seed >= 0 {
+		args = append(args, "-s", strconv.FormatInt(*seed, 10))
+	}
+	return s.run(ctx, args)
+}
+
 func (s *server) generations(w http.ResponseWriter, r *http.Request) {
 	var req genRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxGenBody)).Decode(&req); err != nil {
@@ -162,6 +242,34 @@ func (s *server) generations(w http.ResponseWriter, r *http.Request) {
 	n := max(1, min(maxN, req.N))
 	width, height := parseSize(req.Size)
 
+	imgData, hasImg, err := loadInputImage(r.Context(), &req)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid_request_error", err.Error())
+		return
+	}
+	if hasImg && len(imgData) == 0 {
+		writeErr(w, http.StatusBadRequest, "invalid_request_error", "input image is empty")
+		return
+	}
+	if req.Strength != nil && (*req.Strength < 0 || *req.Strength > 1) {
+		writeErr(w, http.StatusBadRequest, "invalid_request_error", "strength must be between 0 and 1")
+		return
+	}
+	var imgPath string
+	if hasImg {
+		tmp, err := os.MkdirTemp("", "comfy-genedit-")
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, "server_error", err.Error())
+			return
+		}
+		defer os.RemoveAll(tmp)
+		imgPath = filepath.Join(tmp, "input.png") // ComfyUI sniffs the content; the name is cosmetic
+		if err := os.WriteFile(imgPath, imgData, 0o600); err != nil {
+			writeErr(w, http.StatusInternalServerError, "server_error", err.Error())
+			return
+		}
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	type item struct {
@@ -175,17 +283,23 @@ func (s *server) generations(w http.ResponseWriter, r *http.Request) {
 			seed = &v
 		}
 		start := time.Now()
-		png, err := s.render(r.Context(), req.Prompt, width, height, seed)
+		var png []byte
+		var err error
+		if hasImg {
+			png, err = s.renderEditStrength(r.Context(), req.Prompt, imgPath, req.Strength, seed)
+		} else {
+			png, err = s.render(r.Context(), req.Prompt, width, height, seed)
+		}
 		if err != nil {
 			status := http.StatusInternalServerError
-			if errors.Is(err, errNoComfy) {
+			if errors.Is(err, errNoComfy) || strings.Contains(err.Error(), "cannot instruction-edit") {
 				status = http.StatusServiceUnavailable
 			}
 			log.Printf("generate (%d/%d): %v", i+1, n, err)
 			writeErr(w, status, "server_error", err.Error())
 			return
 		}
-		log.Printf("generated %d/%d: %d bytes in %s (size %q)", i+1, n, len(png), time.Since(start).Round(time.Second), req.Size)
+		log.Printf("generated %d/%d: %d bytes in %s (size %q, edit=%v)", i+1, n, len(png), time.Since(start).Round(time.Second), req.Size, hasImg)
 		data = append(data, item{B64: base64.StdEncoding.EncodeToString(png)})
 	}
 	w.Header().Set("Content-Type", "application/json")
