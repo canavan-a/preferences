@@ -482,9 +482,13 @@ let
 					done
 					st="$(printf '%s' "$hist" | jq -r --arg i "$id" '.[$i].status.status_str // "?"')"
 					[ "$st" = success ] || die "job ended: $st $(printf '%s' "$hist" | jq -c --arg i "$id" '.[$i].status.messages // empty' | head -c 1500)"
-					img="$(printf '%s' "$hist" | jq -r --arg i "$id" '[.[$i].outputs[]?.images[]?][0] // empty | [.filename, .subfolder, .type] | @tsv')"
+					# The three fields one at a time: read on a tab-separated line collapses the empty subfolder (tab is
+					# IFS whitespace), shifting "output" into it and leaving type empty, which /view answers with 400.
+					img="$(printf '%s' "$hist" | jq -c --arg i "$id" '[.[$i].outputs[]?.images[]?][0] // empty')"
 					[ -n "$img" ] || die "job finished without an image"
-					IFS=$'\t' read -r fn sub ty <<<"$img"
+					fn="$(jq -r '.filename // ""' <<<"$img")"
+					sub="$(jq -r '.subfolder // ""' <<<"$img")"
+					ty="$(jq -r '.type // "output"' <<<"$img")"
 					curl -fsS -G --data-urlencode "filename=$fn" --data-urlencode "subfolder=$sub" --data-urlencode "type=$ty" \
 						"$base/view" -o "$out"
 					echo "$out"
