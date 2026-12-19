@@ -157,12 +157,12 @@
 			];
 		};
 
-		badger = nixpkgs.lib.nixosSystem {
+		galleon = nixpkgs.lib.nixosSystem {
 			system = "x86_64-linux";
 			modules = serverBase ++ [
-				./hardware-configuration-badger.nix
+				./hardware-configuration-galleon.nix
 
-				./modules/badger.nix
+				./modules/galleon.nix
 				super-badger.nixosModules.default
 				super-matrix.nixosModules.relay
 			];

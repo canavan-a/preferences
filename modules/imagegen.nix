@@ -52,7 +52,7 @@ let
 	# group in ComfyUI: a profile's extraArgs must not add another (--use-split-cross-attention, ...).
 	comfyAttnArgs = [ "--use-pytorch-cross-attention" ];
 
-	# comfy-images (./comfy-images): the OpenAI Images API the badger box's OpenCode renders through.
+	# comfy-images (./comfy-images): the OpenAI Images API the galleon box's OpenCode renders through.
 	comfyImagesPort = 8195;
 	comfyImages = pkgs.callPackage ./comfy-images/package.nix { };
 
@@ -823,7 +823,7 @@ in
 	systemd.services.nixcard-comfy-b = mkCardUnit "b";
 
 	# OpenAI Images API (POST /v1/images/generations, model "comfy") for OpenCode's image tool on the
-	# badger box: each request is one 'nixllm-img gen' on whatever ComfyUI is loaded (503 when none).
+	# galleon box: each request is one 'nixllm-img gen' on whatever ComfyUI is loaded (503 when none).
 	# LAN, no auth - the same exposure as the llama.cpp card ports. It never starts or stops a model.
 	systemd.services.comfy-images = {
 		description = "OpenAI Images API -> ComfyUI (nixllm img gen)";
