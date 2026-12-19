@@ -65,6 +65,10 @@ type ComfySpec struct {
 	Files     []ComfyFile `json:"files"`
 	// Megapixels is the input scale of the edit graph (family qwen-image-edit).
 	Megapixels float64 `json:"megapixels,omitempty"`
+	// Lora/LoraStrength feed LoraLoaderModelOnly in the edit graph (e.g. the Lightning
+	// distillation LoRA that cuts qwen-image-edit from 40 steps to 8). Empty = no LoRA node.
+	Lora         string   `json:"lora,omitempty"`
+	LoraStrength *float64 `json:"loraStrength,omitempty"`
 	// Edit is the optional second spec behind 'nixllm img edit' (family qwen-image-edit + its own
 	// files); gen/remix use the main spec. Only meaningful on the top-level comfy spec.
 	Edit *ComfySpec `json:"edit,omitempty"`
