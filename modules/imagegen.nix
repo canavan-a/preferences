@@ -131,7 +131,7 @@ let
 	wfSimple = clipTypeJq: negJq: ''
 		{
 		  "1": ${loaderJq},
-		  "2": {class_type: "ModelSamplingAuraFlow", inputs: {model: ["1", 0], shift: ($s.shift // 3)}},
+		  "2": {class_type: "ModelSamplingAuraFlow", inputs: {model: (if ($s.lora // "") == "" then ["1", 0] else ["0", 0] end), shift: ($s.shift // 3)}},
 		  "3": {class_type: "CLIPLoader", inputs: {clip_name: $s.clip, type: ${clipTypeJq}, device: "default"}},
 		  "4": {class_type: "VAELoader", inputs: {vae_name: $s.vae}},
 		  "5": {class_type: "CLIPTextEncode", inputs: {clip: ["3", 0], text: $prompt}},
@@ -142,7 +142,9 @@ let
 		        sampler_name: $s.sampler, scheduler: $s.scheduler, denoise: 1}},
 		  "9": {class_type: "VAEDecode", inputs: {samples: ["8", 0], vae: ["4", 0]}},
 		  "10": {class_type: "SaveImage", inputs: {images: ["9", 0], filename_prefix: "nixllm"}}
-		}
+		} + (if ($s.lora // "") == "" then {} else {
+		  "0": {class_type: "LoraLoaderModelOnly", inputs: {model: ["1", 0], lora_name: $s.lora, strength_model: ($s.loraStrength // 1)}}
+		} end)
 	'';
 	workflows = {
 		# Z-Image Turbo: 8 steps, cfg 1, the negative is a zeroed conditioning.
@@ -162,12 +164,14 @@ let
 			  "8": {class_type: "Flux2Scheduler", inputs: {steps: $s.steps, width: $w, height: $h}},
 			  "9": {class_type: "KSamplerSelect", inputs: {sampler_name: $s.sampler}},
 			  "10": {class_type: "RandomNoise", inputs: {noise_seed: $seed}},
-			  "11": {class_type: "BasicGuider", inputs: {model: ["1", 0], conditioning: ["6", 0]}},
+			  "11": {class_type: "BasicGuider", inputs: {model: (if ($s.lora // "") == "" then ["1", 0] else ["0", 0] end), conditioning: ["6", 0]}},
 			  "12": {class_type: "SamplerCustomAdvanced", inputs: {noise: ["10", 0], guider: ["11", 0],
 			         sampler: ["9", 0], sigmas: ["8", 0], latent_image: ["7", 0]}},
 			  "13": {class_type: "VAEDecode", inputs: {samples: ["12", 0], vae: ["4", 0]}},
 			  "14": {class_type: "SaveImage", inputs: {images: ["13", 0], filename_prefix: "nixllm"}}
-			}
+			} + (if ($s.lora // "") == "" then {} else {
+			  "0": {class_type: "LoraLoaderModelOnly", inputs: {model: ["1", 0], lora_name: $s.lora, strength_model: ($s.loraStrength // 1)}}
+			} end)
 		'';
 	};
 	workflowFiles = lib.mapAttrs (name: body: pkgs.writeText "wf-${name}.jq" body) workflows;

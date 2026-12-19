@@ -109,7 +109,7 @@ in
 	};
 
 	# THE gpu-a profile (target end-state): read + generate + edit with no swap-ins. Only the VLM stays in
-	# VRAM; ComfyUI (one job at a time, --disable-smart-memory) loads that job's UNet and drops it after, so
+	# VRAM; ComfyUI (one job at a time; smart memory ON so models stay cached between jobs, --reserve-vram 9 keeps the VLM clear) loads that job's UNet; Z-Image and the edit UNet are swapped by LRU, so
 	# Z-Image (gen / img2img remix) and Qwen-Image-Edit Q4_K_M (comfy.edit, instruction edits) never coexist:
 	# budget = VLM + the biggest single UNet + its activations. VLM trimmed to 8K context (-0.6 GiB KV;
 	# decode_image needs little); mmproj stays F16 for now (the Q8_0 trim, -0.6 GiB, is a later lever).
@@ -122,7 +122,7 @@ in
 		llama = qwen3vl8b // { ctx = 8192; };
 		download = qwen3vl8bDownload;
 		comfy = zimageTurbo // {
-			extraArgs = "--disable-smart-memory --reserve-vram 9";
+			extraArgs = "--reserve-vram 9";
 			edit = qwenEditQ4km;
 		};
 	};
