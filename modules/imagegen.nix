@@ -211,7 +211,7 @@ let
 		  "4": {class_type: "CLIPLoader", inputs: {clip_name: $s.clip, type: ($s.clipType // "qwen_image"), device: "default"}},
 		  "5": {class_type: "VAELoader", inputs: {vae_name: $s.vae}},
 		  "6": {class_type: "LoadImage", inputs: {image: $img}},
-		  "7": {class_type: "ImageScaleToTotalPixels", inputs: {image: ["6", 0], upscale_method: "lanczos", megapixels: ($s.megapixels // 1)}},
+		  "7": {class_type: "ImageScaleToTotalPixels", inputs: {image: ["6", 0], upscale_method: "lanczos", megapixels: ($s.megapixels // 1), resolution_steps: 64}},
 		  "8": {class_type: "TextEncodeQwenImageEditPlus", inputs: {clip: ["4", 0], prompt: $prompt, vae: ["5", 0], image1: ["7", 0]}},
 		  "9": {class_type: "TextEncodeQwenImageEditPlus", inputs: {clip: ["4", 0], prompt: $neg, vae: ["5", 0], image1: ["7", 0]}},
 		  "10": {class_type: "VAEEncode", inputs: {pixels: ["7", 0], vae: ["5", 0]}},
