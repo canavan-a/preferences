@@ -78,7 +78,13 @@ let
 		steps = 8; cfg = 1.0; sampler = "euler"; scheduler = "simple"; shift = 3.0;
 		megapixels = 1.0;
 		width = 1328; height = 1328;
-		extraArgs = "";
+		# --disable-fast-disk: comfy-aimdo auto-engages its "fast_disk" dynamic-vram storage policy
+		# whenever --reserve-vram narrows the free budget (as it does here, beside the resident VLM).
+		# That policy streams the UNet/TE from disk layer-by-layer during inference instead of a bulk
+		# upfront load; measured 2026-12-19 on wrx: ~3-4 MB/s regardless of (fast NVMe, 3.2 GB/s raw) —
+		# a cold edit then takes 10+ min or hangs outright ("ComfyUI stopped answering", client auto-
+		# restarts the unit). Disabling it forces a normal full load at real disk/PCIe speed.
+		extraArgs = "--disable-fast-disk";
 		files = [
 			{ repo = "QuantStack/Qwen-Image-Edit-2509-GGUF"; file = "Qwen-Image-Edit-2509-Q4_K_M.gguf"; dir = "unet"; }
 			{ repo = "Comfy-Org/Qwen-Image"; file = "split_files/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors"; dir = "text_encoders"; }
@@ -122,7 +128,7 @@ in
 		llama = qwen3vl8b // { ctx = 8192; };
 		download = qwen3vl8bDownload;
 		comfy = zimageTurbo // {
-			extraArgs = "--reserve-vram 9";
+			extraArgs = "--reserve-vram 9 --disable-fast-disk";
 			edit = qwenEditQ4km;
 		};
 	};
