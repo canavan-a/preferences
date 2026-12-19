@@ -19,6 +19,7 @@ type Config struct {
 	StationMap   string // Super Badger station map (NAME=PORT[:GPU])
 	BadgerKey    string // Super Badger API key file
 	BadgerURL    string
+	ComfyDir     string // /var/lib/comfyui
 	StrataState  string // /var/lib/nixstrata
 	Catalog      string // nixstrata catalog JSON
 	Systemctl    string
@@ -34,6 +35,7 @@ type Card struct {
 	DefaultPort int
 	LlamaUnit   string
 	StrataUnit  string
+	ComfyUnit   string
 	Legacy      []LegacyUnit // the CLI's own modes that can be running on this card
 }
 
@@ -45,12 +47,12 @@ type LegacyUnit struct {
 }
 
 var cards = []Card{
-	{ID: "a", Index: 0, DefaultPort: 8091, LlamaUnit: "nixcard-llama-a", StrataUnit: "nixstrata-a", Legacy: []LegacyUnit{
+	{ID: "a", Index: 0, DefaultPort: 8091, LlamaUnit: "nixcard-llama-a", StrataUnit: "nixstrata-a", ComfyUnit: "nixcard-comfy-a", Legacy: []LegacyUnit{
 		{"nixllm-split-a", "llama", "nixllm split", 8091}, {"nixllm-double-a", "llama", "nixllm double", 8091},
 		{"nixllm-single-a", "llama", "nixllm single", 8080}, {"nixllm", "llama", "nixllm start (both cards)", 8080},
 		{"nixstrata", "strata", "nixstrata start (both cards)", 8080},
 	}},
-	{ID: "b", Index: 1, DefaultPort: 8092, LlamaUnit: "nixcard-llama-b", StrataUnit: "nixstrata-b", Legacy: []LegacyUnit{
+	{ID: "b", Index: 1, DefaultPort: 8092, LlamaUnit: "nixcard-llama-b", StrataUnit: "nixstrata-b", ComfyUnit: "nixcard-comfy-b", Legacy: []LegacyUnit{
 		{"nixllm-split-b", "llama", "nixllm split", 8092}, {"nixllm-double-b", "llama", "nixllm double", 8092},
 		{"nixllm-single-b", "llama", "nixllm single", 8080}, {"nixllm", "llama", "nixllm start (both cards)", 8080},
 		{"nixstrata", "strata", "nixstrata start (both cards)", 8080},
@@ -58,8 +60,11 @@ var cards = []Card{
 }
 
 func (c Card) Unit(engine string) string {
-	if engine == "strata" {
+	switch engine {
+	case "strata":
 		return c.StrataUnit
+	case "comfy":
+		return c.ComfyUnit
 	}
 	return c.LlamaUnit
 }
@@ -184,6 +189,11 @@ func writeCard(cfg Config, c Card, p Profile, port int) error {
 		files["mmproj"] = p.Llama.Mmproj
 	case "strata":
 		files["strata.env"] = strataEnv(p.Strata)
+	case "comfy":
+		// comfy.json: what 'nixllm img gen' builds its workflow from; comfy.args: the unit's extra flags
+		cj, _ := json.MarshalIndent(p.Comfy, "", "  ")
+		files["comfy.json"] = string(cj) + "\n"
+		files["comfy.args"] = p.Comfy.ExtraArgs + "\n"
 	}
 	for name, body := range files {
 		if err := writeFileAtomic(filepath.Join(d, name), []byte(body)); err != nil {
@@ -248,21 +258,22 @@ func applyCard(cfg Config, c Card, p Profile, port int) error {
 	if err := updateStation(cfg, c, port); err != nil {
 		return fmt.Errorf("badger station map: %w", err)
 	}
-	other := c.LlamaUnit
-	if p.Engine == "llama" {
-		other = c.StrataUnit
-	}
-	if err := systemctl(cfg, "stop", other); err != nil {
-		return err
-	}
 	unit := c.Unit(p.Engine)
+	for _, other := range []string{c.LlamaUnit, c.StrataUnit, c.ComfyUnit} {
+		if other == unit {
+			continue
+		}
+		if err := systemctl(cfg, "stop", other); err != nil {
+			return err
+		}
+	}
 	_ = systemctl(cfg, "reset-failed", unit) // clears a crash loop's start limit; fails harmlessly if none
 	return systemctl(cfg, "--no-block", "restart", unit)
 }
 
 func stopCard(cfg Config, c Card) error {
 	var errs []string
-	for _, u := range []string{c.LlamaUnit, c.StrataUnit} {
+	for _, u := range []string{c.LlamaUnit, c.StrataUnit, c.ComfyUnit} {
 		if err := systemctl(cfg, "--no-block", "stop", u); err != nil {
 			errs = append(errs, err.Error())
 		}

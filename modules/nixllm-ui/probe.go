@@ -54,6 +54,7 @@ type CardSnap struct {
 	Applied Applied
 	Llama   UnitState
 	Strata  UnitState
+	Comfy   UnitState
 	Legacy  string // a CLI-mode unit running on the card instead of the UI's ("" if none)
 	Mode    string // its mode, e.g. "nixllm split"
 	Port    int    // the port the card serves on now (the legacy unit's, else the applied one)
@@ -82,7 +83,7 @@ func probe(cfg Config) Snapshot {
 	var units []string
 	seen := map[string]bool{}
 	for _, c := range cards {
-		units = append(units, c.LlamaUnit, c.StrataUnit)
+		units = append(units, c.LlamaUnit, c.StrataUnit, c.ComfyUnit)
 		for _, l := range c.Legacy {
 			if !seen[l.Unit] {
 				seen[l.Unit] = true
@@ -103,7 +104,7 @@ func probe(cfg Config) Snapshot {
 		cs := &s.Cards[i]
 		cs.Applied = loadApplied(cfg, c)
 		cs.Port = cs.Applied.Port
-		cs.Llama, cs.Strata = us[c.LlamaUnit], us[c.StrataUnit]
+		cs.Llama, cs.Strata, cs.Comfy = us[c.LlamaUnit], us[c.StrataUnit], us[c.ComfyUnit]
 		if c.Index < len(gpus) {
 			cs.GPU = gpus[c.Index]
 		}
@@ -136,6 +137,8 @@ func classify(cfg Config, c Card, cs *CardSnap, us map[string]UnitState) {
 	switch {
 	case unitUp(cs.Llama):
 		cs.Engine, u, unit = "llama", cs.Llama, c.LlamaUnit
+	case unitUp(cs.Comfy):
+		cs.Engine, u, unit = "comfy", cs.Comfy, c.ComfyUnit
 	case unitUp(cs.Strata):
 		cs.Engine, u, unit = "strata", cs.Strata, c.StrataUnit
 		// started by 'nixstrata double' / 'nixllm split', not the UI: their port and settings
@@ -151,6 +154,9 @@ func classify(cfg Config, c Card, cs *CardSnap, us map[string]UnitState) {
 		cs.Engine, unit = "llama", c.LlamaUnit
 		if cs.Applied.Profile != nil && cs.Applied.Profile.Engine == "strata" {
 			cs.Engine, unit = "strata", c.StrataUnit
+		}
+		if cs.Applied.Profile != nil && cs.Applied.Profile.Engine == "comfy" {
+			cs.Engine, unit = "comfy", c.ComfyUnit
 		}
 		if us[unit].Active == "failed" {
 			cs.Phase = PhaseFailed
@@ -179,6 +185,9 @@ func classify(cfg Config, c Card, cs *CardSnap, us map[string]UnitState) {
 	code, body := health(cs.Port)
 	ready := false
 	switch cs.Engine {
+	case "comfy":
+		// ComfyUI has no /health; /system_stats answers once the server is up (models load per job)
+		ready = comfyUp(cs.Port)
 	case "llama":
 		ready = code == 200 && body["status"] == "ok"
 	case "strata":
@@ -191,6 +200,15 @@ func classify(cfg Config, c Card, cs *CardSnap, us map[string]UnitState) {
 	}
 	cs.Phase = PhaseLoading
 	cs.Detail = lastLog(cfg, unit, cs.Engine, engineLog, false)
+}
+
+func comfyUp(port int) bool {
+	resp, err := httpc.Get(fmt.Sprintf("http://127.0.0.1:%d/system_stats", port))
+	if err != nil {
+		return false
+	}
+	resp.Body.Close()
+	return resp.StatusCode == 200
 }
 
 // legacyUp finds a CLI-mode unit serving this card (the first that is up).

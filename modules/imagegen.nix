@@ -1,0 +1,535 @@
+# Image generation on wrx (2x 7900 XTX, gfx1100): ComfyUI, stable-diffusion.cpp, musubi-tuner.
+#
+# Choices, and why:
+#  - ComfyUI comes from utensils/comfyui-nix (flake input `comfyui-nix`, NixOS module imported in
+#    flake.nix). Its `gpuSupport = "rocm"` runs PyTorch from the pre-built pytorch.org ROCm wheels (ROCm
+#    7.1 bundled, gfx1100 is the arch upstream validated) inside a Nix-patched Python env, and ships
+#    ComfyUI-GGUF. So there is NO torchWithRocm source compile here (nixpkgs' torch+ROCm is hours of
+#    build and no cache hit); the cost is ~2 GB of wheels fetched at build time.
+#  - stable-diffusion.cpp is nixpkgs' package with the Vulkan backend (RADV already drives llama.cpp on
+#    this box). The ROCm/hipblas build would compile for gfx1100 from source with no cache; flip
+#    `rocmSupport = true` below if you want it anyway.
+#  - musubi-tuner (LoRA training) is NOT packaged: it is a fast-moving Python repo that wants its own
+#    torch. `musubi-setup` makes a uv venv with the ROCm torch wheels inside a buildFHSEnv
+#    (`musubi-shell`), because manylinux wheels need a /lib64 loader and system-path libs. nix-ld would
+#    work too; the FHS env keeps that out of the rest of the system.
+#
+# Runtime layout:
+#   /var/lib/comfyui/models/{checkpoints,diffusion_models,unet,text_encoders,vae,loras}  (group wheel can write)
+#   /var/lib/comfyui/{workflows,nixllm}  workflow overrides, the standalone unit's active.json (wheel-writable)
+#   /var/lib/comfyui/output/card-<n>, card-<n>/temp   per-card outputs/temp (shared would race)
+#   comfyui.service          standalone, 127.0.0.1:8188, both GPUs visible, never started at boot
+#   nixcard-comfy-{a,b}      one ComfyUI pinned to one card, 127.0.0.1:<card port>; the 'comfy' engine of
+#                            'nixllm ui' / 'nixllm img start' (profiles in nixllm-profiles.nix)
+#   nixllm-img               the CLI behind 'nixllm img ...'
+{ config, lib, pkgs, ... }:
+let
+	comfyDir  = "/var/lib/comfyui";
+	modelsDir = "${comfyDir}/models";
+	comfyPort = 8188;
+
+	# Keep in step with cardInstances in wrx80-local-ai.nix (card -> HIP GPU index, default port).
+	cardsDir = "/var/lib/nixllm/cards";
+	cardInstances = {
+		a = { gpu = 0; port = 8091; };
+		b = { gpu = 1; port = 8092; };
+	};
+	uiProfiles = "/var/lib/nixllm/profiles";
+
+	modelDirs = [ "checkpoints" "diffusion_models" "unet" "text_encoders" "vae" "loras" ];
+
+	# ROCm/PyTorch knobs the task asks for, shared by every ComfyUI unit.
+	rocmEnv = {
+		TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL = "1";
+		PYTORCH_HIP_ALLOC_CONF = "expandable_segments:True";
+	};
+
+	comfyPkg = config.services.comfyui.package;
+
+	# A nixllm-ui card, 'comfy' engine: the same ComfyUI, pinned to one GPU, on the card's port.
+	# Reads cards/<n>/port (written by the UI / 'nixllm img start') and cards/<n>/comfy.args.
+	mkCardLaunch = n: let i = cardInstances.${n}; in pkgs.writeShellScript "nixcard-comfy-${n}-launch" ''
+		set -euo pipefail
+		PORT="${toString i.port}"
+		if [ -s "${cardsDir}/${n}/port" ]; then PORT="$(tr -dc 0-9 < "${cardsDir}/${n}/port")"; fi
+		ARGS=""
+		if [ -f "${cardsDir}/${n}/comfy.args" ]; then ARGS="$(cat "${cardsDir}/${n}/comfy.args")"; fi
+		echo "nixllm: starting ComfyUI on GPU ${toString i.gpu}, 127.0.0.1:$PORT"
+		# Own temp/ and output/ per card: ComfyUI wipes temp/ at every start and numbers output files by
+		# scanning the folder, so two cards sharing them would clobber each other. Models, custom_nodes
+		# and user/ stay shared (the asset DB and its lock are off by default in this ComfyUI).
+		# shellcheck disable=SC2086
+		exec ${comfyPkg}/bin/comfy-ui --listen 127.0.0.1 --port "$PORT" --base-directory ${comfyDir} \
+			--temp-directory ${comfyDir}/card-${n} --output-directory ${comfyDir}/output/card-${n} $ARGS
+	'';
+
+	# Every other server that wants this card's VRAM (and the standalone ComfyUI, which sees both).
+	mkCardConflicts = n: [
+		"nixcard-llama-${n}.service" "nixstrata-${n}.service" "comfyui.service"
+		"nixllm.service" "nixllm-single-a.service" "nixllm-single-b.service"
+		"nixllm-double-${n}.service" "nixllm-split-${n}.service" "nixstrata.service"
+	];
+
+	mkCardUnit = n: let i = cardInstances.${n}; in {
+		description = "ComfyUI (nixllm ui, GPU ${toString i.gpu})";
+		conflicts = mkCardConflicts n;
+		after = mkCardConflicts n;
+		# Pin with ROCR_VISIBLE_DEVICES only (HIP index = KFD node order, as in wrx80-local-ai.nix). Setting
+		# HIP_VISIBLE_DEVICES to the same number as well would break card b: ROCr leaves one GPU, HIP
+		# renumbers it 0, and HIP_VISIBLE_DEVICES=1 then hides it.
+		environment = rocmEnv // {
+			ROCR_VISIBLE_DEVICES = toString i.gpu;
+			HOME = comfyDir;
+		};
+		path = [ pkgs.rocmPackages.rocminfo ];
+		serviceConfig = {
+			Type = "simple";
+			ExecStart = mkCardLaunch n;
+			User = "comfyui";
+			Group = "comfyui";
+			WorkingDirectory = comfyDir;
+			Restart = "on-failure";
+			RestartSec = 5;
+			TimeoutStopSec = 20;
+			SupplementaryGroups = [ "video" "render" ];
+			NoNewPrivileges = true;
+			PrivateTmp = true;
+			ProtectSystem = "strict";
+			ProtectHome = true;
+			ReadWritePaths = [ comfyDir ];
+		};
+	};
+
+	# ---- nixllm-img: 'nixllm img ...' -------------------------------------------------------------
+	# Workflow graphs (ComfyUI "API format"), one jq program per model family. $s is the profile's comfy
+	# spec, $prompt/$neg/$seed/$w/$h the job. They match the node graphs of the pinned ComfyUI's own
+	# blueprints (blueprints/Text to Image (Z-Image-Turbo|Qwen-Image 2512|Flux.2 Dev).json, v0.49.0),
+	# minus their optional LoRA switches, but were not run on this box: if a node drifts in an update, export the
+	# working graph from the UI with "Save (API format)" to ${comfyDir}/workflows/<family>.json - 'gen'
+	# prefers that file (placeholders: %PROMPT% %NEG% %SEED% %WIDTH% %HEIGHT%).
+	loaderJq = ''
+		(if $s.loader == "gguf"
+		 then {class_type: "UnetLoaderGGUF", inputs: {unet_name: $s.unet}}
+		 else {class_type: "UNETLoader", inputs: {unet_name: $s.unet, weight_dtype: "default"}} end)
+	'';
+	# Z-Image Turbo and Qwen-Image: AuraFlow-shifted flow model, a CFG sampler, an LLM text encoder.
+	wfSimple = clipTypeJq: negJq: ''
+		{
+		  "1": ${loaderJq},
+		  "2": {class_type: "ModelSamplingAuraFlow", inputs: {model: ["1", 0], shift: ($s.shift // 3)}},
+		  "3": {class_type: "CLIPLoader", inputs: {clip_name: $s.clip, type: ${clipTypeJq}, device: "default"}},
+		  "4": {class_type: "VAELoader", inputs: {vae_name: $s.vae}},
+		  "5": {class_type: "CLIPTextEncode", inputs: {clip: ["3", 0], text: $prompt}},
+		  "6": ${negJq},
+		  "7": {class_type: "EmptySD3LatentImage", inputs: {width: $w, height: $h, batch_size: 1}},
+		  "8": {class_type: "KSampler", inputs: {model: ["2", 0], positive: ["5", 0], negative: ["6", 0],
+		        latent_image: ["7", 0], seed: $seed, steps: $s.steps, cfg: $s.cfg,
+		        sampler_name: $s.sampler, scheduler: $s.scheduler, denoise: 1}},
+		  "9": {class_type: "VAEDecode", inputs: {samples: ["8", 0], vae: ["4", 0]}},
+		  "10": {class_type: "SaveImage", inputs: {images: ["9", 0], filename_prefix: "nixllm"}}
+		}
+	'';
+	workflows = {
+		# Z-Image Turbo: 8 steps, cfg 1, the negative is a zeroed conditioning.
+		zimage = wfSimple ''($s.clipType // "lumina2")''
+			''{class_type: "ConditioningZeroOut", inputs: {conditioning: ["5", 0]}}'';
+		qwen-image = wfSimple ''($s.clipType // "qwen_image")''
+			''{class_type: "CLIPTextEncode", inputs: {clip: ["3", 0], text: $neg}}'';
+		# FLUX.2 dev: guidance-distilled; custom-sampler graph with its own scheduler and latent node.
+		flux2 = ''
+			{
+			  "1": ${loaderJq},
+			  "3": {class_type: "CLIPLoader", inputs: {clip_name: $s.clip, type: ($s.clipType // "flux2"), device: "default"}},
+			  "4": {class_type: "VAELoader", inputs: {vae_name: $s.vae}},
+			  "5": {class_type: "CLIPTextEncode", inputs: {clip: ["3", 0], text: $prompt}},
+			  "6": {class_type: "FluxGuidance", inputs: {conditioning: ["5", 0], guidance: ($s.guidance // 4)}},
+			  "7": {class_type: "EmptyFlux2LatentImage", inputs: {width: $w, height: $h, batch_size: 1}},
+			  "8": {class_type: "Flux2Scheduler", inputs: {steps: $s.steps, width: $w, height: $h}},
+			  "9": {class_type: "KSamplerSelect", inputs: {sampler_name: $s.sampler}},
+			  "10": {class_type: "RandomNoise", inputs: {noise_seed: $seed}},
+			  "11": {class_type: "BasicGuider", inputs: {model: ["1", 0], conditioning: ["6", 0]}},
+			  "12": {class_type: "SamplerCustomAdvanced", inputs: {noise: ["10", 0], guider: ["11", 0],
+			         sampler: ["9", 0], sigmas: ["8", 0], latent_image: ["7", 0]}},
+			  "13": {class_type: "VAEDecode", inputs: {samples: ["12", 0], vae: ["4", 0]}},
+			  "14": {class_type: "SaveImage", inputs: {images: ["13", 0], filename_prefix: "nixllm"}}
+			}
+		'';
+	};
+	workflowFiles = lib.mapAttrs (name: body: pkgs.writeText "wf-${name}.jq" body) workflows;
+	workflowDir = pkgs.linkFarm "nixllm-img-workflows"
+		(lib.mapAttrsToList (name: path: { name = "${name}.jq"; inherit path; }) workflowFiles);
+
+	nixllmImg = pkgs.writeShellApplication {
+		name = "nixllm-img";
+		runtimeInputs = with pkgs; [ curl coreutils gnugrep gnused jq systemd ];
+		text = ''
+			COMFY_DIR="${comfyDir}"
+			ACTIVE_F="${comfyDir}/nixllm/active.json"   # the standalone unit's profile (wheel-writable dir)
+			MODELS="${modelsDir}"
+			CARDS="${cardsDir}"
+			PROFILES_NIX=/etc/nixllm/profiles.json
+			PROFILES_LOCAL="${uiProfiles}"
+			STANDALONE_PORT=${toString comfyPort}
+			SYSTEMCTL=/run/current-system/sw/bin/systemctl
+			TOKEN_F="''${XDG_CONFIG_HOME:-$HOME/.config}/nixllm/token"
+
+			usage() {
+				cat <<-'EOF'
+			nixllm img - image-generation models on ComfyUI (nixllm-img)
+
+			  nixllm img list                      image-gen profiles and whether their files are on disk
+			  nixllm img pull <profile>            download every file of a profile into ${modelsDir}
+			  nixllm img fetch <repo> <file> <dir> download one HF file into ${modelsDir}/<dir>
+			  nixllm img start <profile> [a|b|all] load it: a|b = ComfyUI on that card (127.0.0.1:<card port>),
+			                                       all (default) = standalone ComfyUI on 127.0.0.1:${toString comfyPort}, both cards
+			                                       (stops whatever llama.cpp/Strata runs there first)
+			  nixllm img stop [a|b|all]            stop it (default: all ComfyUI units)
+			  nixllm img status                    which ComfyUI runs, with which profile
+			  nixllm img gen "<prompt>" [-o out.png] [-n "<negative>"] [-s seed] [-W px] [-H px] [-c a|b]
+			                                       one image through the loaded model's workflow
+			                                       (-c: that card's ComfyUI; default: first card up, else standalone)
+
+			The same profiles are in 'nixllm ui' (engine "comfy"). Downloads send HF_TOKEN or the
+			'nixllm login' token when there is one (needed only for gated repos). Workflow override:
+			${comfyDir}/workflows/<family>.json (ComfyUI "Save (API format)" with %PROMPT% %NEG%
+			%SEED% %WIDTH% %HEIGHT% placeholders).
+			EOF
+			}
+
+			die() { echo "nixllm img: $*" >&2; exit 1; }
+
+			# write a file by rename: card files may belong to another wheel user (the UI runs as llm)
+			put() { local f="$1" t; t="$(mktemp "$f.XXXXXX")"; cat > "$t"; chmod 0664 "$t"; mv -f "$t" "$f"; }
+
+			is_num() { case "$1" in "" | *[!0-9]*) return 1 ;; esac; }
+
+			card_port() {
+				local p=""
+				if [ -s "$CARDS/$1/port" ]; then p="$(tr -dc 0-9 < "$CARDS/$1/port")"; fi
+				if [ -z "$p" ]; then
+					if [ "$1" = a ]; then p=${toString cardInstances.a.port}; else p=${toString cardInstances.b.port}; fi
+				fi
+				echo "$p"
+			}
+
+			hf_token() {
+				if [ -n "''${HF_TOKEN:-}" ]; then printf '%s' "$HF_TOKEN"
+				elif [ -s "$TOKEN_F" ]; then cat "$TOKEN_F"
+				elif [ -s "$HOME/.cache/huggingface/token" ]; then cat "$HOME/.cache/huggingface/token"
+				fi
+			}
+
+			# profile name -> the comfy-engine Profile JSON (Nix profiles win, as in the UI)
+			profile_json() {
+				local n="$1" j=""
+				if [ -f "$PROFILES_NIX" ]; then
+					j="$(jq -c --arg n "$n" 'if has($n) then .[$n] + {name: $n} else empty end' "$PROFILES_NIX")"
+				fi
+				if [ -z "$j" ] && [ -f "$PROFILES_LOCAL/$n.json" ]; then
+					j="$(jq -c --arg n "$n" '. + {name: $n}' "$PROFILES_LOCAL/$n.json")"
+				fi
+				[ -n "$j" ] || die "no profile '$n' (nixllm img list)"
+				[ "$(printf '%s' "$j" | jq -r .engine)" = comfy ] || die "profile '$n' is not an image-gen (comfy) profile"
+				printf '%s' "$j"
+			}
+
+			fetch() {
+				local repo="$1" file="$2" dir="$3" out auth=() tok
+				case "$dir" in checkpoints|diffusion_models|unet|text_encoders|vae|loras) ;; *) die "bad models dir '$dir'" ;; esac
+				tok="$(hf_token)"
+				[ -n "$tok" ] && auth=(-H "Authorization: Bearer $tok")
+				out="$MODELS/$dir/$(basename "$file")"
+				mkdir -p "$MODELS/$dir"
+				if [ -s "$out" ]; then echo "nixllm img: have $out"; return 0; fi
+				echo "nixllm img: $repo/$file -> $out"
+				curl -fL -C - --progress-bar "''${auth[@]}" -o "$out.part" "https://huggingface.co/$repo/resolve/main/$file"
+				mv "$out.part" "$out"
+			}
+
+			spec_files() { jq -r '.comfy.files[] | [.repo, .file, .dir] | @tsv' ; }
+
+			missing_files() {
+				jq -r '.comfy.files[] | [.dir, (.file | split("/") | last)] | @tsv' | while IFS=$'\t' read -r d f; do
+					[ -s "$MODELS/$d/$f" ] || echo "$d/$f"
+				done
+			}
+
+			card_unit() { echo "nixcard-comfy-$1"; }
+
+			stop_card_engines() {
+				local n="$1" u
+				for u in "nixcard-llama-$n" "nixstrata-$n" "nixcard-comfy-$n"; do
+					sudo "$SYSTEMCTL" stop "$u" || true
+				done
+			}
+
+			cmd="''${1:-help}"; [ "$#" -gt 0 ] && shift
+			case "$cmd" in
+				help|-h|--help) usage ;;
+
+				list)
+					{
+						[ -f "$PROFILES_NIX" ] && jq -r 'to_entries[] | select(.value.engine == "comfy") | .key' "$PROFILES_NIX"
+						for f in "$PROFILES_LOCAL"/*.json; do
+							if [ -f "$f" ] && [ "$(jq -r .engine "$f")" = comfy ]; then basename "$f" .json; fi
+						done
+						true
+					} 2>/dev/null | sort -u | while read -r n; do
+						p="$(profile_json "$n")"
+						miss="$(printf '%s' "$p" | missing_files | wc -l)"
+						printf '%-26s %-10s %-6s %s%s\n' "$n" "$(printf '%s' "$p" | jq -r .comfy.family)" \
+							"$(printf '%s' "$p" | jq -r .comfy.loader)" "$(printf '%s' "$p" | jq -r .description)" \
+							"$([ "$miss" -gt 0 ] && echo "  [$miss file(s) missing: nixllm img pull $n]")"
+					done
+					;;
+
+				fetch)
+					[ "$#" -eq 3 ] || die "usage: nixllm img fetch <repo> <file> <dir>"
+					fetch "$1" "$2" "$3"
+					;;
+
+				pull)
+					[ "$#" -eq 1 ] || die "usage: nixllm img pull <profile>"
+					p="$(profile_json "$1")"
+					printf '%s' "$p" | spec_files | while IFS=$'\t' read -r r f d; do fetch "$r" "$f" "$d"; done
+					;;
+
+				start)
+					[ "$#" -ge 1 ] || die "usage: nixllm img start <profile> [a|b|all]"
+					name="$1"; target="''${2:-all}"
+					p="$(profile_json "$name")"
+					miss="$(printf '%s' "$p" | missing_files)"
+					[ -z "$miss" ] || die "missing model files (nixllm img pull $name): $(printf '%s' "$miss" | tr '\n' ' ')"
+					spec="$(printf '%s' "$p" | jq '.comfy')"
+					args="$(printf '%s' "$spec" | jq -r '.extraArgs // ""')"
+					case "$target" in
+						a|b)
+							d="$CARDS/$target"
+							mkdir -p "$d"
+							port="$(card_port "$target")"
+							printf '%s\n' "$p" | put "$d/profile.json"
+							printf '%s\n' "$spec" | put "$d/comfy.json"
+							printf '%s\n' "$args" | put "$d/comfy.args"
+							printf '%s\n' "$port" | put "$d/port"
+							stop_card_engines "$target"
+							sudo "$SYSTEMCTL" reset-failed "$(card_unit "$target")" 2>/dev/null || true
+							sudo "$SYSTEMCTL" --no-block restart "$(card_unit "$target")"
+							echo "nixllm img: $name loading on gpu-$target -> http://127.0.0.1:$port  (nixllm img status)"
+							;;
+						all)
+							printf '%s' "$spec" | jq --arg n "$name" '. + {name: $n}' | put "$ACTIVE_F" \
+								|| die "cannot write $ACTIVE_F (is this user in wheel? rebuilt yet?)"
+							for n in a b; do stop_card_engines "$n"; done
+							sudo "$SYSTEMCTL" --no-block restart comfyui
+							echo "nixllm img: $name loading, standalone ComfyUI -> http://127.0.0.1:$STANDALONE_PORT"
+							;;
+						*) die "target must be a, b or all" ;;
+					esac
+					;;
+
+				stop)
+					t="''${1:-all}"
+					for n in a b; do
+						if [ "$t" = all ] || [ "$t" = "$n" ]; then sudo "$SYSTEMCTL" stop "$(card_unit "$n")" || true; fi
+					done
+					[ "$t" != all ] || sudo "$SYSTEMCTL" stop comfyui || true
+					;;
+
+				status)
+					found=0
+					for n in a b; do
+						u="$(card_unit "$n")"
+						if [ "$(systemctl is-active "$u")" = active ]; then
+							found=1
+							port="$(card_port "$n")"
+							printf 'gpu-%s  %-10s 127.0.0.1:%s  %s\n' "$n" active "$port" \
+								"$(jq -r '.name // "?"' "$CARDS/$n/profile.json" 2>/dev/null)"
+						fi
+					done
+					if [ "$(systemctl is-active comfyui)" = active ]; then
+						found=1
+						printf 'all    %-10s 127.0.0.1:%s  %s\n' active "$STANDALONE_PORT" "$(jq -r '.name // .unet // "?"' "$ACTIVE_F" 2>/dev/null)"
+					fi
+					[ "$found" = 1 ] || echo "nixllm img: no ComfyUI running"
+					;;
+
+				gen)
+					[ "$#" -ge 1 ] || die "usage: nixllm img gen \"<prompt>\" [-o out.png] [-n neg] [-s seed] [-W px] [-H px]"
+					prompt="$1"; shift
+					out="./nixllm-$(date +%Y%m%d-%H%M%S).png"; neg=""; seed="$(( (RANDOM << 15) | RANDOM ))"; w=""; h=""; card=""
+					while [ "$#" -gt 0 ]; do
+						case "$1" in
+							-o) out="$2"; shift 2 ;;
+							-n) neg="$2"; shift 2 ;;
+							-s) seed="$2"; shift 2 ;;
+							-W) w="$2"; shift 2 ;;
+							-H) h="$2"; shift 2 ;;
+							-c) card="$2"; shift 2 ;;
+							*) die "unknown option $1" ;;
+						esac
+					done
+					case "$card" in ""|a|b) ;; *) die "-c takes a or b" ;; esac
+					is_num "$seed" || die "seed must be a non-negative integer"
+					# which server: -c a|b, else the first card that is up, else the standalone one
+					spec_f=""; port=""; unit=""
+					for n in ''${card:-a b}; do
+						if [ "$(systemctl is-active "$(card_unit "$n")")" = active ]; then
+							spec_f="$CARDS/$n/comfy.json"; port="$(card_port "$n")"; unit="$(card_unit "$n")"; break
+						fi
+					done
+					if [ -z "$port" ] && [ -z "$card" ] && [ "$(systemctl is-active comfyui)" = active ]; then
+						spec_f="$ACTIVE_F"; port="$STANDALONE_PORT"; unit=comfyui
+					fi
+					[ -n "$port" ] || die "no ComfyUI is running (nixllm img start <profile>)"
+					[ -s "$spec_f" ] || die "no model spec at $spec_f (start it with nixllm img start / nixllm ui)"
+					base="http://127.0.0.1:$port"
+					curl -fsS --max-time 3 "$base/system_stats" >/dev/null || die "ComfyUI at $base is not answering yet"
+
+					fam="$(jq -r .family "$spec_f")"
+					[ -n "$w" ] || w="$(jq -r .width "$spec_f")"
+					[ -n "$h" ] || h="$(jq -r .height "$spec_f")"
+					{ is_num "$w" && is_num "$h"; } || die "width/height must be integers (got $w x $h)"
+					if [ -s "$COMFY_DIR/workflows/$fam.json" ]; then
+						wf="$(sed -e "s|%SEED%|$seed|g" -e "s|%WIDTH%|$w|g" -e "s|%HEIGHT%|$h|g" "$COMFY_DIR/workflows/$fam.json" \
+							| jq --arg p "$prompt" --arg n "$neg" 'walk(if type == "string" then gsub("%PROMPT%"; $p) | gsub("%NEG%"; $n) else . end)')"
+					else
+						jqf="${workflowDir}/$fam.jq"
+						[ -f "$jqf" ] || die "no workflow for family '$fam'"
+						wf="$(jq -n --argjson s "$(jq -c . "$spec_f")" --arg prompt "$prompt" --arg neg "$neg" \
+							--argjson seed "$seed" --argjson w "$w" --argjson h "$h" \
+							"$(cat "$jqf")")"
+					fi
+					# no -f: a 400 carries the node errors, which are the useful part
+					resp="$(jq -n --argjson p "$wf" '{prompt: $p}' | curl -sS -H 'Content-Type: application/json' -d @- "$base/prompt")" \
+						|| die "cannot reach $base/prompt"
+					id="$(printf '%s' "$resp" | jq -r '.prompt_id // empty' 2>/dev/null || true)"
+					[ -n "$id" ] || die "ComfyUI rejected the workflow: $(printf '%s' "$resp" | head -c 2000)"
+					echo "nixllm img: queued $id on $unit (seed $seed, ''${w}x$h) ..." >&2
+					while :; do
+						hist="$(curl -fsS --max-time 10 "$base/history/$id" || true)"
+						if [ -n "$hist" ] && [ "$(printf '%s' "$hist" | jq --arg i "$id" 'has($i)' 2>/dev/null)" = true ]; then break; fi
+						curl -fsS --max-time 10 "$base/system_stats" >/dev/null 2>&1 \
+							|| die "ComfyUI stopped answering while rendering (journalctl -u $unit)"
+						sleep 2
+					done
+					st="$(printf '%s' "$hist" | jq -r --arg i "$id" '.[$i].status.status_str // "?"')"
+					[ "$st" = success ] || die "job ended: $st $(printf '%s' "$hist" | jq -c --arg i "$id" '.[$i].status.messages // empty' | head -c 1500)"
+					img="$(printf '%s' "$hist" | jq -r --arg i "$id" '[.[$i].outputs[]?.images[]?][0] // empty | [.filename, .subfolder, .type] | @tsv')"
+					[ -n "$img" ] || die "job finished without an image"
+					IFS=$'\t' read -r fn sub ty <<<"$img"
+					curl -fsS -G --data-urlencode "filename=$fn" --data-urlencode "subfolder=$sub" --data-urlencode "type=$ty" \
+						"$base/view" -o "$out"
+					echo "$out"
+					;;
+
+				*) usage >&2; exit 1 ;;
+			esac
+		'';
+	};
+
+	# ---- musubi-tuner: uv venv inside an FHS env -----------------------------------------------------
+	musubiHome = "/var/lib/musubi-tuner";
+	torchIndex = "https://download.pytorch.org/whl/rocm7.1"; # same ROCm line comfyui-nix's wheels use
+	musubiFhs = pkgs.buildFHSEnv {
+		name = "musubi-shell";
+		targetPkgs = p: with p; [
+			uv git gcc gnumake python312 zlib stdenv.cc.cc.lib libdrm numactl elfutils ncurses openssl
+			libGL glib curl which
+		];
+		profile = ''
+			export TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1
+			export PYTORCH_HIP_ALLOC_CONF=expandable_segments:True
+			export UV_PYTHON_PREFERENCE=only-system
+			export UV_CACHE_DIR=${musubiHome}/.uv-cache
+			[ -f ${musubiHome}/.venv/bin/activate ] && . ${musubiHome}/.venv/bin/activate
+			cd ${musubiHome}/musubi-tuner 2>/dev/null || cd ${musubiHome}
+		'';
+		runScript = "bash";
+	};
+	musubiSetup = pkgs.writeShellApplication {
+		name = "musubi-setup";
+		runtimeInputs = [ musubiFhs pkgs.coreutils ];
+		text = ''
+			# One-time (re-runnable) install of kohya-ss/musubi-tuner into ${musubiHome}.
+			# Training: 'musubi-shell', then e.g. 'accelerate launch src/musubi_tuner/zimage_train_network.py ...'
+			cd ${musubiHome} || { echo "musubi-setup: ${musubiHome} missing (rebuild first)" >&2; exit 1; }
+			musubi-shell -c '
+				set -e
+				cd ${musubiHome}
+				[ -d musubi-tuner/.git ] || git clone https://github.com/kohya-ss/musubi-tuner
+				[ -d .venv ] || uv venv --python 3.12 .venv
+				. .venv/bin/activate
+				# ROCm torch first: musubi-tuner'"'"'s requirement is satisfied by it, so uv never pulls the CUDA wheel
+				uv pip install torch torchvision --index-url ${torchIndex}
+				uv pip install -e ./musubi-tuner
+				python -c "import torch; print(\"torch\", torch.__version__, \"hip\", torch.version.hip, \"gpu\", torch.cuda.is_available())"
+			'
+		'';
+	};
+in
+{
+	# ComfyUI: comfyui-nix's module (imported in flake.nix) with the ROCm wheel runtime. Listens on
+	# 127.0.0.1 only; reach it with an ssh/Super Matrix forward. Started on demand, like the nixllm units.
+	services.comfyui = {
+		enable = true;
+		gpuSupport = "rocm";
+		listenAddress = "127.0.0.1";
+		port = comfyPort;
+		dataDir = comfyDir;
+		openFirewall = false;
+		environment = rocmEnv;
+		# Per-model flags (--lowvram ...) reach the card units through the profile's extraArgs (comfy.args);
+		# the standalone unit takes none: add them here if you want them.
+		extraArgs = [ ];
+	};
+	systemd.services.comfyui = {
+		wantedBy = lib.mkForce [ ];
+		# the standalone unit sees both cards, so it excludes every llama.cpp/Strata server and the card units
+		conflicts = [
+			"nixcard-comfy-a.service" "nixcard-comfy-b.service"
+			"nixcard-llama-a.service" "nixcard-llama-b.service" "nixstrata-a.service" "nixstrata-b.service"
+			"nixllm.service" "nixllm-single-a.service" "nixllm-single-b.service"
+			"nixllm-double-a.service" "nixllm-double-b.service" "nixllm-split-a.service" "nixllm-split-b.service"
+			"nixstrata.service"
+		];
+	};
+
+	systemd.services.nixcard-comfy-a = mkCardUnit "a";
+	systemd.services.nixcard-comfy-b = mkCardUnit "b";
+
+	# Model folders. The comfyui user owns them, group wheel (which includes llm) may write, so
+	# 'nixllm img pull' needs no sudo. The ACL lets wheel traverse the 0750 data dir the module creates.
+	systemd.tmpfiles.rules = [
+		"a+ ${comfyDir} - - - - g:wheel:--x"
+		"d ${modelsDir} 2775 comfyui wheel -"
+		"d ${comfyDir}/workflows 2775 comfyui wheel -"
+		"d ${comfyDir}/nixllm 2775 comfyui wheel -"
+		"d ${musubiHome} 2775 root wheel -"
+	] ++ map (d: "d ${modelsDir}/${d} 2775 comfyui wheel -") modelDirs;
+
+	# 'nixllm ui' and 'nixllm img' run as llm / a wheel user: exactly these systemctl calls, no password.
+	security.sudo.extraRules = [{
+		users = [ "llm" ];
+		commands = map (command: { inherit command; options = [ "NOPASSWD" ]; })
+			(lib.concatMap (u: map (a: "/run/current-system/sw/bin/systemctl ${a} ${u}") [
+				"stop" "--no-block stop" "--no-block restart" "reset-failed"
+			]) [ "nixcard-comfy-a" "nixcard-comfy-b" "comfyui" ]);
+	}];
+
+	environment.systemPackages = [
+		nixllmImg
+		musubiFhs
+		musubiSetup
+		(pkgs.stable-diffusion-cpp.override { vulkanSupport = true; })
+		pkgs.rocmPackages.rocminfo
+		pkgs.rocmPackages.rocm-smi
+		pkgs.uv
+	];
+
+	# ROCm userspace for the tools above (Vulkan/RADV is already enabled by wrx80-local-ai.nix).
+	hardware.graphics.enable = true;
+	hardware.graphics.extraPackages = [ pkgs.rocmPackages.clr.icd ];
+	# /dev/kfd and /dev/dri need video/render; the comfyui user gets them through the units'
+	# SupplementaryGroups, the interactive tools through the login user's groups (llm already has both).
+	users.users.comfyui.extraGroups = [ "video" "render" ];
+}

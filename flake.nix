@@ -30,10 +30,13 @@
 	super-pages.url = "github:canavan-a/super-pages";
 	super-calendar.url = "github:canavan-a/super-calendar";
 	music-bot.url = "github:canavan-a/music-bot-super-chat";
+	# ComfyUI for wrx image generation (ROCm wheels, gfx1100); NixOS module services.comfyui. Own nixpkgs on
+	# purpose: it pins the Python/wheel set it was validated with.
+	comfyui-nix.url = "github:utensils/comfyui-nix";
   };
 
 
-  outputs = { self, nixpkgs, nixos-hardware, home-manager, stylix, home-server, open-lock, fleetman, nixpkgs-unstable, horus-33, super-badger, super-chat, super-atlas, super-matrix, super-pages, super-calendar, music-bot, ... } @ inputs:
+  outputs = { self, nixpkgs, nixos-hardware, home-manager, stylix, home-server, open-lock, fleetman, nixpkgs-unstable, horus-33, super-badger, super-chat, super-atlas, super-matrix, super-pages, super-calendar, music-bot, comfyui-nix, ... } @ inputs:
   	let 
   	unstable = import nixpkgs-unstable {
   		system = "x86_64-linux";
@@ -136,6 +139,8 @@
 				./hardware-configuration-wrx.nix
 				./modules/wrx80-local-ai.nix
 				./modules/nixstrata.nix
+				comfyui-nix.nixosModules.default
+				./modules/imagegen.nix
 				# Super Matrix relay. It dials out to the server, so it needs no
 				# open ports; which services it forwards is set in the app. The
 				# token (smr_…, shown when the relay is added in the app) stays

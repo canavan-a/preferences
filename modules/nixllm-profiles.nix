@@ -6,6 +6,8 @@
 #                      finds the rest beside it). The other llama fields are the NIXLLM_* settings of
 #                      wrx80-local-ai.nix's launch script.
 #   engine = "strata": strata.model is a key of nixstrata.nix's catalog.
+#   engine = "comfy":  ComfyUI on one card for image generation (comfy.* = model files + sampler settings;
+#                      see imagegen.nix). comfy.files lists what to fetch and into which models/ folder.
 #   download:          what 'd' in the UI pulls when the model is missing (repo + files in it).
 { modelsDir }:
 let
@@ -96,6 +98,112 @@ in
 			files = [
 				"Qwen4-35B-A3B-Uncensored-Heretic-v3-UD-IQ4_XS-00001-of-00002.gguf"
 				"Qwen4-35B-A3B-Uncensored-Heretic-v3-UD-IQ4_XS-00002-of-00002.gguf"
+			];
+		};
+	};
+
+	# ---- Image generation (engine = "comfy"): ComfyUI on one card, 127.0.0.1 only. ---------------------
+	# 'nixllm img start <name> [a|b|all]' or pick it in 'nixllm ui'; 'nixllm img gen "<prompt>"' renders.
+	# comfy.files are fetched into /var/lib/comfyui/models/<dir>/ ('d' in the UI, 'nixllm img pull <name>');
+	# comfy.unet / clip / vae are those files' names. Loader "gguf" = UnetLoaderGGUF (ComfyUI-GGUF, bundled
+	# by comfyui-nix), whose files live in models/unet. Sizes are on-disk; a 24 GB card offloads the rest
+	# to RAM. ComfyUI runs the text encoder first, then swaps it out for the diffusion model, so encoder +
+	# model need not fit together. All repos below are ungated (checked 2026-12-18; Comfy-Org mirrors).
+
+	# Z-Image Turbo: 6B, 8 steps, cfg 1. Fits the card with room to spare (12 GB model, 8 GB encoder).
+	"zimage-turbo" = {
+		description = "Z-Image Turbo bf16, 8 steps, 1024x1024";
+		engine = "comfy";
+		comfy = {
+			family = "zimage"; loader = "unet"; clipType = "lumina2";
+			unet = "z_image_turbo_bf16.safetensors";
+			clip = "qwen_3_4b.safetensors";
+			vae = "ae.safetensors";
+			steps = 8; cfg = 1.0; sampler = "res_multistep"; scheduler = "simple"; shift = 3.0;
+			width = 1024; height = 1024;
+			extraArgs = "";
+			files = [
+				{ repo = "Comfy-Org/Z-Image-Turbo"; file = "split_files/diffusion_models/z_image_turbo_bf16.safetensors"; dir = "diffusion_models"; }
+				{ repo = "Comfy-Org/Z-Image-Turbo"; file = "split_files/text_encoders/qwen_3_4b.safetensors"; dir = "text_encoders"; }
+				{ repo = "Comfy-Org/Z-Image-Turbo"; file = "split_files/vae/ae.safetensors"; dir = "vae"; }
+			];
+		};
+	};
+
+	# Qwen-Image-2512: 20B. fp8 (20 GB) is the one that sits in VRAM (settings = ComfyUI's own 2512
+	# blueprint: euler/simple, 50 steps, cfg 4, shift 3.1). The bf16 file (40 GB) runs through RAM offload.
+	"qwen-image-2512" = {
+		description = "Qwen-Image-2512 fp8 (20 GB), 50 steps cfg 4, 1328x1328";
+		engine = "comfy";
+		comfy = {
+			family = "qwen-image"; loader = "unet"; clipType = "qwen_image";
+			unet = "qwen_image_2512_fp8_e4m3fn.safetensors";
+			clip = "qwen_2.5_vl_7b_fp8_scaled.safetensors";
+			vae = "qwen_image_vae.safetensors";
+			steps = 50; cfg = 4.0; sampler = "euler"; scheduler = "simple"; shift = 3.1;
+			width = 1328; height = 1328;
+			extraArgs = "";
+			files = [
+				{ repo = "Comfy-Org/Qwen-Image"; file = "split_files/diffusion_models/qwen_image_2512_fp8_e4m3fn.safetensors"; dir = "diffusion_models"; }
+				{ repo = "Comfy-Org/Qwen-Image"; file = "split_files/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors"; dir = "text_encoders"; }
+				{ repo = "Comfy-Org/Qwen-Image"; file = "split_files/vae/qwen_image_vae.safetensors"; dir = "vae"; }
+			];
+		};
+	};
+	"qwen-image-2512-bf16" = {
+		description = "Qwen-Image-2512 bf16 (40 GB, offloads to RAM), 50 steps cfg 4";
+		engine = "comfy";
+		comfy = {
+			family = "qwen-image"; loader = "unet"; clipType = "qwen_image";
+			unet = "qwen_image_2512_bf16.safetensors";
+			clip = "qwen_2.5_vl_7b_fp8_scaled.safetensors";
+			vae = "qwen_image_vae.safetensors";
+			steps = 50; cfg = 4.0; sampler = "euler"; scheduler = "simple"; shift = 3.1;
+			width = 1328; height = 1328;
+			extraArgs = "--lowvram";
+			files = [
+				{ repo = "Comfy-Org/Qwen-Image"; file = "split_files/diffusion_models/qwen_image_2512_bf16.safetensors"; dir = "diffusion_models"; }
+				{ repo = "Comfy-Org/Qwen-Image"; file = "split_files/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors"; dir = "text_encoders"; }
+				{ repo = "Comfy-Org/Qwen-Image"; file = "split_files/vae/qwen_image_vae.safetensors"; dir = "vae"; }
+			];
+		};
+	};
+
+	# FLUX.2 dev: 32B, guidance-distilled. GGUF from city96 (Q4_K_M 20 GB fits the card once the 18 GB fp8
+	# Mistral encoder has run and been offloaded; Q8_0 is 35 GB, so ComfyUI streams part of it from RAM).
+	"flux2-dev-q4km" = {
+		description = "FLUX.2 dev GGUF Q4_K_M (20 GB), 28 steps, guidance 4, 1024x1024";
+		engine = "comfy";
+		comfy = {
+			family = "flux2"; loader = "gguf"; clipType = "flux2";
+			unet = "flux2-dev-Q4_K_M.gguf";
+			clip = "mistral_3_small_flux2_fp8.safetensors";
+			vae = "flux2-vae.safetensors";
+			steps = 28; cfg = 1.0; guidance = 4.0; sampler = "euler"; scheduler = "simple";
+			width = 1024; height = 1024;
+			extraArgs = "";
+			files = [
+				{ repo = "city96/FLUX.2-dev-gguf"; file = "flux2-dev-Q4_K_M.gguf"; dir = "unet"; }
+				{ repo = "Comfy-Org/Flux-2-Dev"; file = "split_files/text_encoders/mistral_3_small_flux2_fp8.safetensors"; dir = "text_encoders"; }
+				{ repo = "Comfy-Org/Flux-2-Dev"; file = "split_files/vae/flux2-vae.safetensors"; dir = "vae"; }
+			];
+		};
+	};
+	"flux2-dev-q8" = {
+		description = "FLUX.2 dev GGUF Q8_0 (35 GB, RAM offload), 28 steps, guidance 4";
+		engine = "comfy";
+		comfy = {
+			family = "flux2"; loader = "gguf"; clipType = "flux2";
+			unet = "flux2-dev-Q8_0.gguf";
+			clip = "mistral_3_small_flux2_fp8.safetensors";
+			vae = "flux2-vae.safetensors";
+			steps = 28; cfg = 1.0; guidance = 4.0; sampler = "euler"; scheduler = "simple";
+			width = 1024; height = 1024;
+			extraArgs = "--lowvram";
+			files = [
+				{ repo = "city96/FLUX.2-dev-gguf"; file = "flux2-dev-Q8_0.gguf"; dir = "unet"; }
+				{ repo = "Comfy-Org/Flux-2-Dev"; file = "split_files/text_encoders/mistral_3_small_flux2_fp8.safetensors"; dir = "text_encoders"; }
+				{ repo = "Comfy-Org/Flux-2-Dev"; file = "split_files/vae/flux2-vae.safetensors"; dir = "vae"; }
 			];
 		};
 	};

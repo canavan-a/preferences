@@ -371,6 +371,15 @@ func (m *model) startEdit(p Profile) {
 			mk("effort", "effort (none|low|medium|high)", s.Effort),
 			mk("monitor", "api monitor (on|off)", map[bool]string{true: "on", false: "off"}[s.APIMonitor]),
 		)
+	case "comfy":
+		c := p.Comfy
+		f = append(f,
+			mk("steps", "steps", strconv.Itoa(c.Steps)),
+			mk("cfg", "cfg", strconv.FormatFloat(c.Cfg, 'f', -1, 64)),
+			mk("width", "width", strconv.Itoa(c.Width)),
+			mk("height", "height", strconv.Itoa(c.Height)),
+			mk("extra", "ComfyUI flags (e.g. --lowvram)", c.ExtraArgs),
+		)
 	}
 	f[0].input.Focus()
 	m.edit, m.editBase, m.cursor, m.mode = f, p, 0, modeEdit
@@ -434,6 +443,10 @@ func (m model) editedProfile() (Profile, error) {
 		s := *p.Strata
 		p.Strata = &s
 	}
+	if p.Comfy != nil {
+		c := *p.Comfy
+		p.Comfy = &c
+	}
 	if !strings.HasSuffix(p.Description, "(custom)") {
 		p.Description = strings.TrimSpace(p.Description + " (custom)")
 	}
@@ -464,7 +477,30 @@ func (m model) editedProfile() (Profile, error) {
 		case "sample":
 			p.Llama.SampleArgs = v
 		case "extra":
-			p.Llama.ExtraArgs = v
+			if p.Comfy != nil {
+				p.Comfy.ExtraArgs = v
+			} else {
+				p.Llama.ExtraArgs = v
+			}
+		case "steps", "width", "height":
+			n, err := strconv.Atoi(v)
+			if err != nil || n < 1 {
+				return p, fmt.Errorf("%s must be a positive number", f.key)
+			}
+			switch f.key {
+			case "steps":
+				p.Comfy.Steps = n
+			case "width":
+				p.Comfy.Width = n
+			default:
+				p.Comfy.Height = n
+			}
+		case "cfg":
+			x, err := strconv.ParseFloat(v, 64)
+			if err != nil || x < 0 {
+				return p, fmt.Errorf("cfg must be a number >= 0")
+			}
+			p.Comfy.Cfg = x
 		case "effort":
 			p.Strata.Effort = v
 		case "monitor":
@@ -663,6 +699,9 @@ func (m model) viewCard(i, width int) string {
 		if show.Engine == "strata" {
 			eng = "Strata"
 		}
+		if show.Engine == "comfy" {
+			eng = "ComfyUI (127.0.0.1 only; 'nixllm img gen')"
+		}
 		lines = append(lines,
 			row("engine", eng),
 			row("model", show.ModelLabel()),
@@ -701,6 +740,9 @@ func (m model) viewCard(i, width int) string {
 		e := "llama.cpp"
 		if cs.Engine == "strata" {
 			e = "Strata"
+		}
+		if cs.Engine == "comfy" {
+			e = "ComfyUI"
 		}
 		st += sDim.Render("  " + e)
 	}
@@ -771,6 +813,9 @@ func (m model) viewProfiles() string {
 		eng := "llama "
 		if p.Engine == "strata" {
 			eng = "strata"
+		}
+		if p.Engine == "comfy" {
+			eng = "comfy "
 		}
 		tags := ""
 		if p.Local {

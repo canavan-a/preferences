@@ -33,6 +33,38 @@ type StrataSpec struct {
 	APIMonitor bool   `json:"apiMonitor"`
 }
 
+// ComfyFile is one file of an image-gen model: where to fetch it and which models/ folder of ComfyUI
+// it belongs in (diffusion_models, text_encoders, vae, loras, checkpoints).
+type ComfyFile struct {
+	Repo string `json:"repo"`
+	File string `json:"file"` // path inside the repo
+	Dir  string `json:"dir"`
+}
+
+// ComfySpec is an image-gen profile: a ComfyUI instance on the card, plus the workflow settings
+// 'nixllm img gen' builds its job from (imagegen.nix).
+//
+//	Family: "zimage" | "flux2" | "qwen-image" (picks the workflow template)
+//	Loader: "unet" (safetensors, UNETLoader) | "gguf" (UnetLoaderGGUF from ComfyUI-GGUF)
+type ComfySpec struct {
+	Family    string      `json:"family"`
+	Loader    string      `json:"loader"`
+	Unet      string      `json:"unet"` // file name in models/diffusion_models
+	Clip      string      `json:"clip"` // file name in models/text_encoders
+	ClipType  string      `json:"clipType"`
+	Vae       string      `json:"vae"`
+	Steps     int         `json:"steps"`
+	Cfg       float64     `json:"cfg"`
+	Guidance  float64     `json:"guidance,omitempty"` // FLUX.2 guidance (FluxGuidance node)
+	Sampler   string      `json:"sampler"`
+	Scheduler string      `json:"scheduler"`
+	Width     int         `json:"width"`
+	Height    int         `json:"height"`
+	Shift     float64     `json:"shift,omitempty"` // ModelSamplingAuraFlow shift
+	ExtraArgs string      `json:"extraArgs"`       // ComfyUI flags, e.g. --lowvram
+	Files     []ComfyFile `json:"files"`
+}
+
 type Download struct {
 	Repo  string   `json:"repo"`
 	Files []string `json:"files"`
@@ -41,9 +73,10 @@ type Download struct {
 type Profile struct {
 	Name        string      `json:"name"`
 	Description string      `json:"description"`
-	Engine      string      `json:"engine"` // "llama" | "strata"
+	Engine      string      `json:"engine"` // "llama" | "strata" | "comfy"
 	Llama       *LlamaSpec  `json:"llama,omitempty"`
 	Strata      *StrataSpec `json:"strata,omitempty"`
+	Comfy       *ComfySpec  `json:"comfy,omitempty"`
 	Download    *Download   `json:"download,omitempty"`
 	Local       bool        `json:"-"` // saved from the UI, not from Nix
 }
@@ -58,6 +91,10 @@ func (p Profile) ModelLabel() string {
 		if p.Strata != nil {
 			return p.Strata.Model
 		}
+	case "comfy":
+		if p.Comfy != nil {
+			return p.Comfy.Unet
+		}
 	}
 	return "?"
 }
@@ -68,6 +105,9 @@ func (p Profile) Ctx() int {
 	}
 	if p.Strata != nil {
 		return p.Strata.Ctx
+	}
+	if p.Comfy != nil {
+		return p.Comfy.Width // no context window: the list shows the image width
 	}
 	return 0
 }
@@ -81,6 +121,13 @@ func (p Profile) validate() error {
 	case "strata":
 		if p.Strata == nil || p.Strata.Model == "" {
 			return fmt.Errorf("profile %s: strata.model is required", p.Name)
+		}
+	case "comfy":
+		if p.Comfy == nil || p.Comfy.Unet == "" || p.Comfy.Family == "" {
+			return fmt.Errorf("profile %s: comfy.family and comfy.unet are required", p.Name)
+		}
+		if p.Comfy.Loader != "unet" && p.Comfy.Loader != "gguf" {
+			return fmt.Errorf("profile %s: comfy.loader must be unet or gguf", p.Name)
 		}
 	default:
 		return fmt.Errorf("profile %s: unknown engine %q", p.Name, p.Engine)
@@ -207,6 +254,12 @@ func modelStatus(p Profile, cfg Config, catalog map[string]StrataModel) string {
 				}
 			}
 		}
+	case "comfy":
+		for _, f := range p.Comfy.Files {
+			if _, err := os.Stat(filepath.Join(cfg.ComfyDir, "models", f.Dir, filepath.Base(f.File))); err != nil {
+				return "missing " + f.Dir + "/" + filepath.Base(f.File) + " (d: download)"
+			}
+		}
 	case "strata":
 		m, ok := catalog[p.Strata.Model]
 		if !ok {
@@ -228,6 +281,13 @@ func modelStatus(p Profile, cfg Config, catalog map[string]StrataModel) string {
 func downloadCommand(p Profile) string {
 	if p.Engine == "strata" && p.Strata != nil {
 		return "nixstrata pull " + shQuote(p.Strata.Model)
+	}
+	if p.Engine == "comfy" && p.Comfy != nil {
+		var parts []string
+		for _, f := range p.Comfy.Files {
+			parts = append(parts, "nixllm img fetch "+shQuote(f.Repo)+" "+shQuote(f.File)+" "+shQuote(f.Dir))
+		}
+		return strings.Join(parts, " && ")
 	}
 	if p.Download == nil {
 		return ""

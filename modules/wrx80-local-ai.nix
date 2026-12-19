@@ -429,6 +429,7 @@ let
 		"nixllm-double-a.service" "nixllm-double-b.service"
 		"nixllm-split-a.service" "nixllm-split-b.service"
 		"nixstrata.service" "nixstrata-${n}.service"
+		"nixcard-comfy-${n}.service" "comfyui.service"
 	]; in {
 		description = "llama.cpp server (nixllm ui, GPU ${toString i.gpu})";
 		conflicts = others;
@@ -1550,6 +1551,10 @@ EOF5
 				ui)
 					exec ${lib.getExe nixllmUi} "$@"
 					;;
+				img)
+					# image generation: ComfyUI profiles and jobs (imagegen.nix)
+					exec nixllm-img "$@"
+					;;
 				help|-h|--help)
 					banner
 					cat <<EOF
@@ -1559,6 +1564,8 @@ nixllm - manage the llama.cpp server on this host
   nixllm ui                    TUI: a profile (engine + model + settings) and a port per GPU,
                                 with live loading state; quit it and the engines keep running
                                 (profiles: /etc/nixllm/profiles.json + ${uiProfiles})
+  nixllm img <cmd>              image generation on ComfyUI: list / pull / start <profile> [a|b|all] / gen "<prompt>"
+                                (FLUX.2 dev, Z-Image Turbo, Qwen-Image-2512; 'nixllm img help', also in 'nixllm ui')
 
   nixllm start                 start the server (systemd) and wait for /health
   nixllm stop                  stop the server

@@ -30,6 +30,7 @@ func main() {
 	flag.StringVar(&cfg.BadgerURL, "badger-url", "http://127.0.0.1:9999/", "Super Badger endpoint (tokens/s)")
 	flag.StringVar(&cfg.StrataState, "strata-state", "/var/lib/nixstrata", "nixstrata state directory")
 	flag.StringVar(&cfg.Catalog, "strata-catalog", "/etc/nixstrata/catalog.json", "nixstrata model catalog")
+	flag.StringVar(&cfg.ComfyDir, "comfy-dir", "/var/lib/comfyui", "ComfyUI data directory (models/ lives in it)")
 	flag.StringVar(&cfg.Systemctl, "systemctl", "/run/current-system/sw/bin/systemctl", "systemctl (as allowed in sudoers)")
 	flag.IntVar(&cfg.PortMin, "port-min", pmin, "lowest port offered")
 	flag.IntVar(&cfg.PortMax, "port-max", pmax, "highest port offered")
