@@ -46,6 +46,10 @@ let
 
 	comfyPkg = config.services.comfyui.package;
 
+	# comfy-images (./comfy-images): the OpenAI Images API the badger box's OpenCode renders through.
+	comfyImagesPort = 8195;
+	comfyImages = pkgs.callPackage ./comfy-images/package.nix { };
+
 	# A nixllm-ui card, 'comfy' engine: the same ComfyUI, pinned to one GPU, on the card's port.
 	# Reads cards/<n>/port (written by the UI / 'nixllm img start') and cards/<n>/comfy.args. Under the
 	# 'imaging' engine the card port belongs to the VLM (nixcard-vision-<n>, wrx80-local-ai.nix) and the UI
@@ -507,6 +511,29 @@ in
 
 	systemd.services.nixcard-comfy-a = mkCardUnit "a";
 	systemd.services.nixcard-comfy-b = mkCardUnit "b";
+
+	# OpenAI Images API (POST /v1/images/generations, model "comfy") for OpenCode's image tool on the
+	# badger box: each request is one 'nixllm-img gen' on whatever ComfyUI is loaded (503 when none).
+	# LAN, no auth - the same exposure as the llama.cpp card ports. It never starts or stops a model.
+	systemd.services.comfy-images = {
+		description = "OpenAI Images API -> ComfyUI (nixllm img gen)";
+		wantedBy = [ "multi-user.target" ];
+		after = [ "network.target" ];
+		environment.HOME = comfyDir; # nixllm-img reads $HOME under set -u
+		serviceConfig = {
+			ExecStart = "${lib.getExe comfyImages} -listen :${toString comfyImagesPort} -nixllm-img ${lib.getExe nixllmImg}";
+			# comfyui: reads cards/<n>/* and the standalone unit's active.json (comfyDir is 0750 comfyui)
+			User = "comfyui";
+			Group = "comfyui";
+			Restart = "on-failure";
+			RestartSec = 5;
+			PrivateTmp = true;
+			NoNewPrivileges = true;
+			ProtectSystem = "strict";
+			ProtectHome = true;
+		};
+	};
+	networking.firewall.allowedTCPPorts = [ comfyImagesPort ];
 
 	# Model folders. The comfyui user owns them, group wheel (which includes llm) may write, so
 	# 'nixllm img pull' needs no sudo. The ACL lets wheel traverse the 0750 data dir the module creates.

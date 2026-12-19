@@ -257,6 +257,39 @@
 					options.baseURL = "http://192.168.2.149:8092/v1";
 					models."Qwen3.8-27B-Q4_K_M.gguf" = { name = "Local Qwen (IP B)"; attachment = false; modalities = { input = [ "text" ]; output = [ "text" ]; }; };
 				};
+				# Image INPUT: the VLM of nixllm-profiles.nix's qwen3-vl-8b / imaging-zimage-qwen3vl, put on
+				# gpu-a (port 8091) in 'nixllm ui' - the same entries as desktop.nix. The Qwen3.8 entries
+				# above stay text-only: that model has no vision projector.
+				provider."home-nixllm-vision" = {
+					npm = "@ai-sdk/openai-compatible";
+					name = "nixllm vision (GPU A)";
+					options.baseURL = "http://nixllm:8091/v1";
+					models."qwen3-vl-8b" = { name = "Qwen3-VL 8B (vision)"; attachment = true; modalities = { input = [ "text" "image" ]; output = [ "text" ]; }; };
+				};
+				provider."home-nixllm-vision-ip" = {
+					npm = "@ai-sdk/openai-compatible";
+					name = "nixllm vision (GPU A, IP)";
+					options.baseURL = "http://192.168.2.149:8091/v1";
+					models."qwen3-vl-8b" = { name = "Qwen3-VL 8B (vision, IP)"; attachment = true; modalities = { input = [ "text" "image" ]; output = [ "text" ]; }; };
+				};
+				# Image OUTPUT: opencode 2's experimental_image_generate tool (offered to every agent while an
+				# image model exists) renders through wrx's comfy-images bridge (imagegen.nix: OpenAI Images
+				# API -> 'nixllm img gen' on whatever ComfyUI profile is loaded; 503 when none is). The tool
+				# saves the PNG on this box and posts an "Image generation" notice that super-badger turns
+				# into an image in the chat. Image models only exist in opencode 2's own provider format
+				# (`providers`, plural - the v1 `provider` entries above can't say type = "image").
+				# The bridge has no auth; the key only keeps the SDK from refusing a keyless provider.
+				providers."wrx-comfy" = {
+					name = "ComfyUI (wrx)";
+					package = "@opencode/ai/providers/openai-compatible/images";
+					settings = { baseURL = "http://nixllm:8195/v1"; apiKey = "unused"; };
+					models.comfy = {
+						type = "image";
+						name = "ComfyUI on wrx (loaded profile)";
+						capabilities = { input = [ "text" ]; output = [ "image" ]; };
+					};
+				};
+				experimental.image_generate.model = "wrx-comfy/comfy";
 			};
 		};
 	};
