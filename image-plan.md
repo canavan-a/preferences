@@ -1,5 +1,20 @@
 # Plan: human realism + image editing on the nixllm image stack
 
+## Priority (user, 2026-12-19)
+1. **Generation — people/photorealism first.** Z-Image Turbo + realism LoRA; free win found 2026-12-19:
+   **shift 2 instead of 3** brings pores back and costs nothing (robertcreative.com tested). LoRA candidates:
+   Realistic Snapshot (civitai 2268008 v3.5, 162 MB, best framing/hands), PhotorealTouch Z-IMAGE (civitai
+   1464286, 446 MB, pores without imposing identity, str 0.6), Radiant Realism Pro (civitai 2395852, glam
+   beauty), JosephMinchala/JosephMinchala-skin-texture-zturbo-v45 (HF, easiest auto-fetch). FaceDetailer
+   (impact-pack) after that; flux2-dev T3 swap-in stays the best-skin option for sessions.
+2. **Edit** — Qwen-Image-Edit-2509 Q4_K_M + Lightning LoRA (8 steps, cfg 1, committed 473afab). Then kill
+   the ~10-min per-job load tax: drop --disable-smart-memory so consecutive edits cache in VRAM (card a
+   peaked at only 17.87/25.75 GiB), and/or swap the 9.4 GB fp8 text encoder for a GGUF Q4_K_M (~4.7 GB) so
+   TE + UNet (16.9 GB) fit beside the resident VLM and stay cached. Target: first edit ~5 min, later edits ~1-2 min.
+3. **Image input encoding (VLM)** — lowest priority. qwen3-vl-8b stays; trim (mmproj F16->Q8_0, -0.6 GiB)
+   or step down to 4B only if VRAM pressure demands it for 1+2.
+**All three resident at once (imaging-all, no swaps), "reasonable time": gen seconds, edit ~1-2 min, decode_image instant.**
+
 ## Requirements (added)
 1. The whole image stack — realism LoRAs, FaceDetailer, image editing — is runnable from `nixllm ui`
    on wrx as **profiles/engines** (pick a profile on a card, see it, edit it, download its files),
