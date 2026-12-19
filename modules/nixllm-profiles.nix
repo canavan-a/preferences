@@ -78,13 +78,14 @@ let
 		steps = 8; cfg = 1.0; sampler = "euler"; scheduler = "simple"; shift = 3.0;
 		megapixels = 1.0;
 		width = 1328; height = 1328;
-		# extraArgs history 2026-12-19: tried --disable-fast-disk to kill a slow/hanging cold TE load
-		# (qwen_2.5_vl_7b_fp8_scaled.safetensors's MixedPrecisionOps path crept at ~3 MB/s with
-		# --disable-smart-memory removed from imaging-all); it didn't help (still hung, one CPU-bound
-		# thread spinning, VRAM creeping) and reverting --disable-smart-memory (below) is the actual
-		# fix — a clean run with it present completed one edit in 178s. Left blank here pending a real
-		# fix for the FP8 TE's slow path (candidate: swap to a GGUF-quantized text encoder).
-		extraArgs = "";
+		# ROOT CAUSE of the cold-edit "hang" (2026-12-19, wrx): ComfyUI mmaps the 9.4 GB fp8 text encoder and
+		# hands the mapping to the GPU; the amdkfd SVM ioctl (/dev/kfd, nr 0x20) then migrates it page by
+		# page, answering EAGAIN for 1 s at a time (strace: one thread pegged in-kernel, ~9.7M page faults,
+		# VRAM creeping at a few MB/s -> 200+ s to 15+ min, and nixllm-img gave up on /system_stats). It is
+		# NOT disk (NVMe reads 3.2 GB/s), pinned memory (--disable-pinned-memory: no help), fast-disk or
+		# smart-memory. --disable-mmap reads the file into ordinary RAM instead: TE load 200+ s -> 1 s,
+		# cold edit after a forced restart 69 s wall, peak 15.9 GiB.
+		extraArgs = "--disable-mmap";
 		files = [
 			{ repo = "QuantStack/Qwen-Image-Edit-2509-GGUF"; file = "Qwen-Image-Edit-2509-Q4_K_M.gguf"; dir = "unet"; }
 			{ repo = "Comfy-Org/Qwen-Image"; file = "split_files/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors"; dir = "text_encoders"; }
@@ -111,7 +112,7 @@ in
 		engine = "imaging";
 		llama = qwen3vl8b;
 		download = qwen3vl8bDownload;
-		comfy = zimageTurbo // { extraArgs = "--disable-smart-memory --reserve-vram 9"; };
+		comfy = zimageTurbo // { extraArgs = "--disable-smart-memory --reserve-vram 9 --disable-mmap"; };
 	};
 
 	# THE gpu-a profile (target end-state): read + generate + edit with no swap-ins. Only the VLM stays in
@@ -131,7 +132,7 @@ in
 		llama = qwen3vl8b // { ctx = 8192; };
 		download = qwen3vl8bDownload;
 		comfy = zimageTurbo // {
-			extraArgs = "--disable-smart-memory --reserve-vram 9";
+			extraArgs = "--disable-smart-memory --reserve-vram 9 --disable-mmap";
 			edit = qwenEditQ4km;
 		};
 	};

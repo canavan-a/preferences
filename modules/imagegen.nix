@@ -480,11 +480,19 @@ let
 				id="$(printf '%s' "$resp" | jq -r '.prompt_id // empty' 2>/dev/null || true)"
 				[ -n "$id" ] || die "ComfyUI rejected the workflow: $(printf '%s' "$resp" | head -c 2000)"
 				echo "nixllm img: queued $id on $UNIT ..." >&2
+				# A busy ComfyUI (cold model load) can miss a 10 s probe without being dead: only give up when the
+				# unit is no longer active, or after 150 consecutive missed probes (10 s timeout each).
+				local stall=0
 				while :; do
 					hist="$(curl -fsS --max-time 10 "$base/history/$id" || true)"
 					if [ -n "$hist" ] && [ "$(printf '%s' "$hist" | jq --arg i "$id" 'has($i)' 2>/dev/null)" = true ]; then break; fi
-					curl -fsS --max-time 10 "$base/system_stats" >/dev/null 2>&1 \
-						|| die "ComfyUI stopped answering while rendering (journalctl -u $UNIT)"
+					if curl -fsS --max-time 10 "$base/system_stats" >/dev/null 2>&1; then
+						stall=0
+					else
+						[ "$(systemctl is-active "$UNIT")" = active ] || die "ComfyUI stopped while rendering (journalctl -u $UNIT)"
+						stall=$((stall+1))
+						[ "$stall" -lt 150 ] || die "ComfyUI stopped answering (150 missed probes) while rendering (journalctl -u $UNIT)"
+					fi
 					sleep 2
 				done
 				st="$(printf '%s' "$hist" | jq -r --arg i "$id" '.[$i].status.status_str // "?"')"
