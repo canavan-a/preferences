@@ -213,7 +213,7 @@ let
 	# defaults, resolves the active model and execs the chosen backend.
 	# port/modelFile let the same generator serve the single-instance
 	# "nixllm" service and the two "nixllm double" instances; gpuIndex, when
-	# set, pins the process to one GPU via ROCR/HIP_VISIBLE_DEVICES so a
+	# set, pins the process to one GPU via --device ROCmN / VulkanN so a
 	# double pair can each own a distinct 7900XTX.
 	# cfgFile / mmprojFile / portFile: a 'nixllm ui' card reads its own settings (cards/<id>/) instead
 	# of the global ones; portFile, when it exists, overrides port.
@@ -284,8 +284,10 @@ let
 		# layer-split order across GPUs; "nixllm swap" flips this so the
 		# other card is enumerated first (gets more/fewer layers as needed).
 		# ROCm-only: the Vulkan backend doesn't read these env vars.
+		# HIP_VISIBLE_DEVICES only: setting ROCR_VISIBLE_DEVICES to the same list as well applies the
+		# order twice (ROCr reorders to 1,0, HIP renumbers those 0,1, then picks 1,0 of them again),
+		# so a swap cancelled itself out.
 		if [ -n "$NIXLLM_GPU_ORDER" ] && [ "$NIXLLM_BACKEND" = "rocm" ]; then
-			export ROCR_VISIBLE_DEVICES="$NIXLLM_GPU_ORDER"
 			export HIP_VISIBLE_DEVICES="$NIXLLM_GPU_ORDER"
 		fi
 		''}
