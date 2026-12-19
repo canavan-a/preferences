@@ -78,13 +78,13 @@ let
 		steps = 8; cfg = 1.0; sampler = "euler"; scheduler = "simple"; shift = 3.0;
 		megapixels = 1.0;
 		width = 1328; height = 1328;
-		# --disable-fast-disk: comfy-aimdo auto-engages its "fast_disk" dynamic-vram storage policy
-		# whenever --reserve-vram narrows the free budget (as it does here, beside the resident VLM).
-		# That policy streams the UNet/TE from disk layer-by-layer during inference instead of a bulk
-		# upfront load; measured 2026-12-19 on wrx: ~3-4 MB/s regardless of (fast NVMe, 3.2 GB/s raw) —
-		# a cold edit then takes 10+ min or hangs outright ("ComfyUI stopped answering", client auto-
-		# restarts the unit). Disabling it forces a normal full load at real disk/PCIe speed.
-		extraArgs = "--disable-fast-disk";
+		# extraArgs history 2026-12-19: tried --disable-fast-disk to kill a slow/hanging cold TE load
+		# (qwen_2.5_vl_7b_fp8_scaled.safetensors's MixedPrecisionOps path crept at ~3 MB/s with
+		# --disable-smart-memory removed from imaging-all); it didn't help (still hung, one CPU-bound
+		# thread spinning, VRAM creeping) and reverting --disable-smart-memory (below) is the actual
+		# fix — a clean run with it present completed one edit in 178s. Left blank here pending a real
+		# fix for the FP8 TE's slow path (candidate: swap to a GGUF-quantized text encoder).
+		extraArgs = "";
 		files = [
 			{ repo = "QuantStack/Qwen-Image-Edit-2509-GGUF"; file = "Qwen-Image-Edit-2509-Q4_K_M.gguf"; dir = "unet"; }
 			{ repo = "Comfy-Org/Qwen-Image"; file = "split_files/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors"; dir = "text_encoders"; }
@@ -115,8 +115,11 @@ in
 	};
 
 	# THE gpu-a profile (target end-state): read + generate + edit with no swap-ins. Only the VLM stays in
-	# VRAM; ComfyUI (one job at a time; smart memory ON so models stay cached between jobs, --reserve-vram 9 keeps the VLM clear) loads that job's UNet; Z-Image and the edit UNet are swapped by LRU, so
+	# VRAM; ComfyUI (one job at a time, --disable-smart-memory) loads that job's UNet and drops it after, so
 	# Z-Image (gen / img2img remix) and Qwen-Image-Edit Q4_K_M (comfy.edit, instruction edits) never coexist:
+	# (tried dropping --disable-smart-memory 2026-12-19 to cache models between jobs; it broke the edit
+	# path instead - cold TE loads hung/crept at ~3 MB/s with the GGUF unet+LoRA combo. Reverted. The
+	# real lever for a faster edit path is the FP8 text encoder's slow load, not smart-memory.)
 	# budget = VLM + the biggest single UNet + its activations. VLM trimmed to 8K context (-0.6 GiB KV;
 	# decode_image needs little); mmproj stays F16 for now (the Q8_0 trim, -0.6 GiB, is a later lever).
 	# Peak estimate ~22-22.7 of ~23.5 GiB: Phase 2 measures it (rocm-smi) and sets --reserve-vram from the
@@ -128,7 +131,7 @@ in
 		llama = qwen3vl8b // { ctx = 8192; };
 		download = qwen3vl8bDownload;
 		comfy = zimageTurbo // {
-			extraArgs = "--reserve-vram 9 --disable-fast-disk";
+			extraArgs = "--disable-smart-memory --reserve-vram 9";
 			edit = qwenEditQ4km;
 		};
 	};
