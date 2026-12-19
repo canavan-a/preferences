@@ -46,6 +46,12 @@ let
 
 	comfyPkg = config.services.comfyui.package;
 
+	# PyTorch's own SDPA attention, never xformers: the ROCm env's xformers has no gfx1100 kernels built
+	# ("memory_efficient_attention_forward ... ckF is not supported because: operator wasn't built"), and
+	# ComfyUI picks xformers whenever it imports, so every KSampler died. Attention flags are one exclusive
+	# group in ComfyUI: a profile's extraArgs must not add another (--use-split-cross-attention, ...).
+	comfyAttnArgs = [ "--use-pytorch-cross-attention" ];
+
 	# comfy-images (./comfy-images): the OpenAI Images API the badger box's OpenCode renders through.
 	comfyImagesPort = 8195;
 	comfyImages = pkgs.callPackage ./comfy-images/package.nix { };
@@ -67,7 +73,8 @@ let
 		# and user/ stay shared (the asset DB and its lock are off by default in this ComfyUI).
 		# shellcheck disable=SC2086
 		exec ${comfyPkg}/bin/comfy-ui --listen 127.0.0.1 --port "$PORT" --base-directory ${comfyDir} \
-			--temp-directory ${comfyDir}/card-${n} --output-directory ${comfyDir}/output/card-${n} $ARGS
+			--temp-directory ${comfyDir}/card-${n} --output-directory ${comfyDir}/output/card-${n} \
+			${lib.escapeShellArgs comfyAttnArgs} $ARGS
 	'';
 
 	# Every other server that wants this card's VRAM (and the standalone ComfyUI, which sees both).
@@ -541,7 +548,7 @@ in
 		environment = rocmEnv;
 		# Per-model flags (--lowvram ...) reach the card units through the profile's extraArgs (comfy.args);
 		# the standalone unit takes none: add them here if you want them.
-		extraArgs = [ ];
+		extraArgs = comfyAttnArgs;
 	};
 	systemd.services.comfyui = {
 		wantedBy = lib.mkForce [ ];
