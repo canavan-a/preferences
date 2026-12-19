@@ -73,7 +73,7 @@ type Download struct {
 type Profile struct {
 	Name        string      `json:"name"`
 	Description string      `json:"description"`
-	Engine      string      `json:"engine"` // "llama" | "strata" | "comfy"
+	Engine      string      `json:"engine"` // "llama" | "strata" | "comfy" | "imaging" (comfy + a llama VLM, one card)
 	Llama       *LlamaSpec  `json:"llama,omitempty"`
 	Strata      *StrataSpec `json:"strata,omitempty"`
 	Comfy       *ComfySpec  `json:"comfy,omitempty"`
@@ -94,6 +94,10 @@ func (p Profile) ModelLabel() string {
 	case "comfy":
 		if p.Comfy != nil {
 			return p.Comfy.Unet
+		}
+	case "imaging":
+		if p.Comfy != nil && p.Llama != nil {
+			return filepath.Base(p.Llama.Model) + " + " + p.Comfy.Unet
 		}
 	}
 	return "?"
@@ -123,14 +127,24 @@ func (p Profile) validate() error {
 			return fmt.Errorf("profile %s: strata.model is required", p.Name)
 		}
 	case "comfy":
-		if p.Comfy == nil || p.Comfy.Unet == "" || p.Comfy.Family == "" {
-			return fmt.Errorf("profile %s: comfy.family and comfy.unet are required", p.Name)
+		return p.validateComfy()
+	case "imaging":
+		if p.Llama == nil || p.Llama.Model == "" {
+			return fmt.Errorf("profile %s: imaging needs llama.model (the VLM)", p.Name)
 		}
-		if p.Comfy.Loader != "unet" && p.Comfy.Loader != "gguf" {
-			return fmt.Errorf("profile %s: comfy.loader must be unet or gguf", p.Name)
-		}
+		return p.validateComfy()
 	default:
 		return fmt.Errorf("profile %s: unknown engine %q", p.Name, p.Engine)
+	}
+	return nil
+}
+
+func (p Profile) validateComfy() error {
+	if p.Comfy == nil || p.Comfy.Unet == "" || p.Comfy.Family == "" {
+		return fmt.Errorf("profile %s: comfy.family and comfy.unet are required", p.Name)
+	}
+	if p.Comfy.Loader != "unet" && p.Comfy.Loader != "gguf" {
+		return fmt.Errorf("profile %s: comfy.loader must be unet or gguf", p.Name)
 	}
 	return nil
 }
@@ -241,25 +255,14 @@ func loadCatalog(path string) map[string]StrataModel {
 func modelStatus(p Profile, cfg Config, catalog map[string]StrataModel) string {
 	switch p.Engine {
 	case "llama":
-		if _, err := os.Stat(p.Llama.Model); err != nil {
-			if p.Download != nil {
-				return "model not downloaded (d: download)"
-			}
-			return "model not on disk: " + p.Llama.Model
-		}
-		if p.Download != nil {
-			for _, f := range p.Download.Files {
-				if _, err := os.Stat(filepath.Join(filepath.Dir(p.Llama.Model), filepath.Base(f))); err != nil {
-					return "shard missing: " + filepath.Base(f) + " (d: download)"
-				}
-			}
-		}
+		return llamaStatus(p)
 	case "comfy":
-		for _, f := range p.Comfy.Files {
-			if _, err := os.Stat(filepath.Join(cfg.ComfyDir, "models", f.Dir, filepath.Base(f.File))); err != nil {
-				return "missing " + f.Dir + "/" + filepath.Base(f.File) + " (d: download)"
-			}
+		return comfyStatus(p, cfg)
+	case "imaging":
+		if msg := llamaStatus(p); msg != "" {
+			return "VLM: " + msg
 		}
+		return comfyStatus(p, cfg)
 	case "strata":
 		m, ok := catalog[p.Strata.Model]
 		if !ok {
@@ -277,24 +280,54 @@ func modelStatus(p Profile, cfg Config, catalog map[string]StrataModel) string {
 	return ""
 }
 
-// downloadCommand is the shell command 'd' runs for a profile whose model is missing.
+// llamaStatus: the GGUF, and every file of the download (shards, mmproj), next to it.
+func llamaStatus(p Profile) string {
+	if _, err := os.Stat(p.Llama.Model); err != nil {
+		if p.Download != nil {
+			return "model not downloaded (d: download)"
+		}
+		return "model not on disk: " + p.Llama.Model
+	}
+	if p.Download != nil {
+		for _, f := range p.Download.Files {
+			if _, err := os.Stat(filepath.Join(filepath.Dir(p.Llama.Model), filepath.Base(f))); err != nil {
+				return "file missing: " + filepath.Base(f) + " (d: download)"
+			}
+		}
+	}
+	if p.Llama.Mmproj != "" {
+		if _, err := os.Stat(p.Llama.Mmproj); err != nil {
+			return "mmproj not on disk: " + p.Llama.Mmproj
+		}
+	}
+	return ""
+}
+
+func comfyStatus(p Profile, cfg Config) string {
+	for _, f := range p.Comfy.Files {
+		if _, err := os.Stat(filepath.Join(cfg.ComfyDir, "models", f.Dir, filepath.Base(f.File))); err != nil {
+			return "missing " + f.Dir + "/" + filepath.Base(f.File) + " (d: download)"
+		}
+	}
+	return ""
+}
+
+// downloadCommand is the shell command 'd' runs for a profile whose model is missing ("imaging": the
+// VLM's GGUFs, then the ComfyUI files).
 func downloadCommand(p Profile) string {
 	if p.Engine == "strata" && p.Strata != nil {
 		return "nixstrata pull " + shQuote(p.Strata.Model)
 	}
-	if p.Engine == "comfy" && p.Comfy != nil {
-		var parts []string
+	var parts []string
+	if p.Engine != "comfy" && p.Download != nil {
+		for _, f := range p.Download.Files {
+			parts = append(parts, "nixllm pull "+shQuote(p.Download.Repo)+" "+shQuote(f))
+		}
+	}
+	if (p.Engine == "comfy" || p.Engine == "imaging") && p.Comfy != nil {
 		for _, f := range p.Comfy.Files {
 			parts = append(parts, "nixllm img fetch "+shQuote(f.Repo)+" "+shQuote(f.File)+" "+shQuote(f.Dir))
 		}
-		return strings.Join(parts, " && ")
-	}
-	if p.Download == nil {
-		return ""
-	}
-	var parts []string
-	for _, f := range p.Download.Files {
-		parts = append(parts, "nixllm pull "+shQuote(p.Download.Repo)+" "+shQuote(f))
 	}
 	return strings.Join(parts, " && ")
 }

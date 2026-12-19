@@ -354,7 +354,7 @@ func (m *model) startEdit(p Profile) {
 	}
 	f := []editField{mk("name", "save as", name)}
 	switch p.Engine {
-	case "llama":
+	case "llama", "imaging":
 		l := p.Llama
 		f = append(f,
 			mk("ctx", "context", strconv.Itoa(l.Ctx)),
@@ -363,7 +363,17 @@ func (m *model) startEdit(p Profile) {
 			mk("flash", "flash attn (on|off|auto)", l.FlashAttn),
 			mk("sample", "sampling args", l.SampleArgs),
 			mk("extra", "extra args", l.ExtraArgs),
+			mk("mmproj", "vision projector (mmproj .gguf, empty: none)", l.Mmproj),
 		)
+		if p.Engine == "imaging" {
+			c := p.Comfy
+			f = append(f,
+				mk("steps", "image steps", strconv.Itoa(c.Steps)),
+				mk("width", "image width", strconv.Itoa(c.Width)),
+				mk("height", "image height", strconv.Itoa(c.Height)),
+				mk("cextra", "ComfyUI flags", c.ExtraArgs),
+			)
+		}
 	case "strata":
 		s := p.Strata
 		f = append(f,
@@ -477,11 +487,18 @@ func (m model) editedProfile() (Profile, error) {
 		case "sample":
 			p.Llama.SampleArgs = v
 		case "extra":
-			if p.Comfy != nil {
+			if p.Engine == "comfy" {
 				p.Comfy.ExtraArgs = v
 			} else {
 				p.Llama.ExtraArgs = v
 			}
+		case "cextra":
+			p.Comfy.ExtraArgs = v
+		case "mmproj":
+			if v != "" && !strings.HasSuffix(v, ".gguf") {
+				return p, fmt.Errorf("mmproj must be a .gguf path (or empty)")
+			}
+			p.Llama.Mmproj = v
 		case "steps", "width", "height":
 			n, err := strconv.Atoi(v)
 			if err != nil || n < 1 {
@@ -526,6 +543,10 @@ func (m *model) loadLogs() {
 		f := filepath.Join(m.cfg.StrataState, "strata-"+c.ID+".log")
 		lines = append(append(lines, "", "──── engine log: "+f), tailFile(f, 200)...)
 		m.logTitle += " + engine log"
+	}
+	if eng == "imaging" {
+		lines = append(append(lines, "", "──── journal: "+c.ComfyUnit), journal(m.cfg, c.ComfyUnit, 200)...)
+		m.logTitle += " + " + c.ComfyUnit
 	}
 	if m.cfg.Demo {
 		lines = []string{"demo: logs of " + unit}
@@ -702,11 +723,17 @@ func (m model) viewCard(i, width int) string {
 		if show.Engine == "comfy" {
 			eng = "ComfyUI (127.0.0.1 only; 'nixllm img gen')"
 		}
+		if show.Engine == "imaging" {
+			eng = "VLM llama.cpp (" + show.Llama.backendOr() + ") + ComfyUI"
+		}
 		lines = append(lines,
 			row("engine", eng),
 			row("model", show.ModelLabel()),
 			row("context", commas(show.Ctx())),
 		)
+		if show.Engine == "imaging" {
+			lines = append(lines, row("comfy", fmt.Sprintf("127.0.0.1:%d ('nixllm img gen -c %s')", c.ComfyPort, c.ID)))
+		}
 	}
 	portLine := fmt.Sprintf(":%d", cs.Port)
 	if m.pend[i].set && m.pend[i].port != cs.Port {
@@ -743,6 +770,9 @@ func (m model) viewCard(i, width int) string {
 		}
 		if cs.Engine == "comfy" {
 			e = "ComfyUI"
+		}
+		if cs.Engine == "imaging" {
+			e = "VLM + ComfyUI"
 		}
 		st += sDim.Render("  " + e)
 	}
@@ -816,6 +846,9 @@ func (m model) viewProfiles() string {
 		}
 		if p.Engine == "comfy" {
 			eng = "comfy "
+		}
+		if p.Engine == "imaging" {
+			eng = "image "
 		}
 		tags := ""
 		if p.Local {

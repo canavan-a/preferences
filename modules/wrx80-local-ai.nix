@@ -426,23 +426,33 @@ let
 	# Every other llama.cpp unit (they want the same GPUs), the single Strata server (both GPUs) and the
 	# Strata instance on the same card. After= them too: when a start replaces one, the old one is
 	# stopped (VRAM, port freed) before this starts.
-	mkCardUnit = n: let i = cardInstances.${n}; others = [
-		"nixllm.service" "nixllm-single-a.service" "nixllm-single-b.service"
-		"nixllm-double-a.service" "nixllm-double-b.service"
-		"nixllm-split-a.service" "nixllm-split-b.service"
-		"nixstrata.service" "nixstrata-${n}.service"
-		"nixcard-comfy-${n}.service" "comfyui.service"
-	]; in {
-		description = "llama.cpp server (nixllm ui, GPU ${toString i.gpu})";
+	#
+	# vision = true: nixcard-vision-<n>, the VLM half of the "imaging" engine. The same launch, reading
+	# cards/<n>/vision/{config,model,mmproj} and the card port, and it does NOT conflict with
+	# nixcard-comfy-<n>: the two share the card (ComfyUI moves to cards/<n>/comfy.port, see imagegen.nix).
+	# It and nixcard-llama-<n> exclude each other.
+	mkLlamaCardUnit = { n, vision ? false }: let
+		i = cardInstances.${n};
+		dir = if vision then "${cardsDir}/${n}/vision" else "${cardsDir}/${n}";
+		others = [
+			"nixllm.service" "nixllm-single-a.service" "nixllm-single-b.service"
+			"nixllm-double-a.service" "nixllm-double-b.service"
+			"nixllm-split-a.service" "nixllm-split-b.service"
+			"nixstrata.service" "nixstrata-${n}.service" "comfyui.service"
+		] ++ (if vision then [ "nixcard-llama-${n}.service" ]
+			else [ "nixcard-comfy-${n}.service" "nixcard-vision-${n}.service" ]);
+	in {
+		description = (if vision then "llama.cpp VLM beside ComfyUI" else "llama.cpp server")
+			+ " (nixllm ui, GPU ${toString i.gpu})";
 		conflicts = others;
 		after = others;
 		serviceConfig = {
 			ExecStart = mkNixllmLaunch {
 				inherit (i) port;
 				gpuIndex = i.gpu;
-				cfgFile = "${cardsDir}/${n}/config";
-				modelFile = "${cardsDir}/${n}/model";
-				mmprojFile = "${cardsDir}/${n}/mmproj";
+				cfgFile = "${dir}/config";
+				modelFile = "${dir}/model";
+				mmprojFile = "${dir}/mmproj";
 				portFile = "${cardsDir}/${n}/port";
 			};
 			User = "llm";
@@ -1734,7 +1744,8 @@ in
 		"d ${modelsDir} 0775 llm wheel -"
 		"d ${uiProfiles} 0775 llm wheel -"
 		"d ${cardsDir} 0775 llm wheel -"
-	] ++ map (n: "d ${cardsDir}/${n} 0775 llm wheel -") (lib.attrNames cardInstances);
+	] ++ lib.concatMap (n: [ "d ${cardsDir}/${n} 0775 llm wheel -" "d ${cardsDir}/${n}/vision 0775 llm wheel -" ])
+		(lib.attrNames cardInstances);
 
 	# nixllm ui switches cards through sudo: exactly these systemctl calls, without a password (it
 	# calls the system profile's systemctl). nixstrata.nix grants the CLI's own calls.
@@ -1743,12 +1754,15 @@ in
 		commands = map (command: { inherit command; options = [ "NOPASSWD" ]; })
 			(lib.concatMap (n: lib.concatMap (u: map (a: "/run/current-system/sw/bin/systemctl ${a} ${u}") [
 				"stop" "--no-block stop" "--no-block restart" "reset-failed"
-			]) [ "nixcard-llama-${n}" "nixstrata-${n}" ]) (lib.attrNames cardInstances));
+			]) [ "nixcard-llama-${n}" "nixcard-vision-${n}" "nixstrata-${n}" ]) (lib.attrNames cardInstances));
 	}];
 
-	# nixllm ui: the llama.cpp half of each card (see mkCardUnit). Started by the UI, never at boot.
-	systemd.services.nixcard-llama-a = mkCardUnit "a";
-	systemd.services.nixcard-llama-b = mkCardUnit "b";
+	# nixllm ui: the llama.cpp half of each card, and the VLM of "imaging" (see mkLlamaCardUnit).
+	# Started by the UI, never at boot.
+	systemd.services.nixcard-llama-a = mkLlamaCardUnit { n = "a"; };
+	systemd.services.nixcard-llama-b = mkLlamaCardUnit { n = "b"; };
+	systemd.services.nixcard-vision-a = mkLlamaCardUnit { n = "a"; vision = true; };
+	systemd.services.nixcard-vision-b = mkLlamaCardUnit { n = "b"; vision = true; };
 
 	# Default Super Badger station map: gpu-a is GPU 0 (nixllm double's port
 	# ${doublePortA}), gpu-b is GPU 1 (port ${doublePortB}) — matches

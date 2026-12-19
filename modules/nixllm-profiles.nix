@@ -8,13 +8,71 @@
 #   engine = "strata": strata.model is a key of nixstrata.nix's catalog.
 #   engine = "comfy":  ComfyUI on one card for image generation (comfy.* = model files + sampler settings;
 #                      see imagegen.nix). comfy.files lists what to fetch and into which models/ folder.
+#   engine = "imaging": image gen + image recognition on ONE card: a llama.cpp VLM (llama.*, with
+#                      llama.mmproj) on the card's port - the one OpenCode calls - plus ComfyUI (comfy.*)
+#                      on 127.0.0.1:8189 (gpu-a) / 8190 (gpu-b). Units nixcard-vision-<n> + nixcard-comfy-<n>.
 #   download:          what 'd' in the UI pulls when the model is missing (repo + files in it).
 { modelsDir }:
 let
 	# Qwen's thinking-mode sampling, the same as Strata's default for Flash-Next.
 	qwenThinking = "--temp 1.0 --top-p 0.95 --top-k 20 --min-p 0 --presence-penalty 0";
+
+	# Qwen3-VL 8B Instruct (official GGUF; Qwen3VL-*.gguf names checked 2026-12-18). Q4_K_M ~5 GB + F16
+	# mmproj ~1.2 GB + 16K q8_0 KV ~1.2 GB + vision compute buffer ~1 GB = ~8.5-9 GB on the card.
+	qwen3vl8b = {
+		model  = "${modelsDir}/Qwen3VL-8B-Instruct-Q4_K_M.gguf";
+		mmproj = "${modelsDir}/mmproj-Qwen3VL-8B-Instruct-F16.gguf";
+		backend = "vulkan";
+		ctx = 16384;
+		ngl = 999;
+		flashAttn = "on";
+		parallel = 1;
+		reasoning = "off";
+		sampleArgs = "--temp 0.7 --top-p 0.8 --top-k 20 --min-p 0 --presence-penalty 1.5";
+		extraArgs = "--cache-type-k q8_0 --cache-type-v q8_0";
+	};
+	qwen3vl8bDownload = {
+		repo = "Qwen/Qwen3-VL-8B-Instruct-GGUF";
+		files = [ "Qwen3VL-8B-Instruct-Q4_K_M.gguf" "mmproj-Qwen3VL-8B-Instruct-F16.gguf" ];
+	};
+
+	# Z-Image Turbo's ComfyUI spec (the zimage-turbo profile; imaging reuses it with other flags).
+	zimageTurbo = {
+		family = "zimage"; loader = "unet"; clipType = "lumina2";
+		unet = "z_image_turbo_bf16.safetensors";
+		clip = "qwen_3_4b.safetensors";
+		vae = "ae.safetensors";
+		steps = 8; cfg = 1.0; sampler = "res_multistep"; scheduler = "simple"; shift = 3.0;
+		width = 1024; height = 1024;
+		extraArgs = "";
+		files = [
+			{ repo = "Comfy-Org/Z-Image-Turbo"; file = "split_files/diffusion_models/z_image_turbo_bf16.safetensors"; dir = "diffusion_models"; }
+			{ repo = "Comfy-Org/Z-Image-Turbo"; file = "split_files/text_encoders/qwen_3_4b.safetensors"; dir = "text_encoders"; }
+			{ repo = "Comfy-Org/Z-Image-Turbo"; file = "split_files/vae/ae.safetensors"; dir = "vae"; }
+		];
+	};
 in
 {
+	# ---- Vision (image recognition): OpenCode's home-nixllm-vision provider points at gpu-a's port. -----
+	# Alone on a card: put it on gpu-a (8091) with the chat LLM on gpu-b.
+	"qwen3-vl-8b" = {
+		description = "Qwen3-VL 8B Instruct Q4_K_M + mmproj F16 (vision), 16K context";
+		engine = "llama";
+		llama = qwen3vl8b;
+		download = qwen3vl8bDownload;
+	};
+
+	# Image gen + recognition on one card (the chat LLM gets the other card to itself). The VLM stays
+	# resident (~9 GB); ComfyUI unloads its models after every job (--disable-smart-memory) and keeps
+	# 9 GB clear for the VLM (--reserve-vram), so Z-Image's ~13-15 GB peak fits beside it on 24 GB.
+	"imaging-zimage-qwen3vl" = {
+		description = "gpu image card: Qwen3-VL 8B (card port) + ComfyUI Z-Image Turbo (127.0.0.1)";
+		engine = "imaging";
+		llama = qwen3vl8b;
+		download = qwen3vl8bDownload;
+		comfy = zimageTurbo // { extraArgs = "--disable-smart-memory --reserve-vram 9"; };
+	};
+
 	# What runs on the llama.cpp card of 'nixllm split' today (/var/lib/nixllm/config, 2026-12-08).
 	"qwen3.8-27b" = {
 		description = "Qwen3.8 27B dense, abliterated (Huihui UD-Q4_K_XL), 220K context";
@@ -114,20 +172,7 @@ in
 	"zimage-turbo" = {
 		description = "Z-Image Turbo bf16, 8 steps, 1024x1024";
 		engine = "comfy";
-		comfy = {
-			family = "zimage"; loader = "unet"; clipType = "lumina2";
-			unet = "z_image_turbo_bf16.safetensors";
-			clip = "qwen_3_4b.safetensors";
-			vae = "ae.safetensors";
-			steps = 8; cfg = 1.0; sampler = "res_multistep"; scheduler = "simple"; shift = 3.0;
-			width = 1024; height = 1024;
-			extraArgs = "";
-			files = [
-				{ repo = "Comfy-Org/Z-Image-Turbo"; file = "split_files/diffusion_models/z_image_turbo_bf16.safetensors"; dir = "diffusion_models"; }
-				{ repo = "Comfy-Org/Z-Image-Turbo"; file = "split_files/text_encoders/qwen_3_4b.safetensors"; dir = "text_encoders"; }
-				{ repo = "Comfy-Org/Z-Image-Turbo"; file = "split_files/vae/ae.safetensors"; dir = "vae"; }
-			];
-		};
+		comfy = zimageTurbo;
 	};
 
 	# Qwen-Image-2512: 20B. fp8 (20 GB) is the one that sits in VRAM (settings = ComfyUI's own 2512

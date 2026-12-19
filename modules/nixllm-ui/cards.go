@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -36,6 +37,8 @@ type Card struct {
 	LlamaUnit   string
 	StrataUnit  string
 	ComfyUnit   string
+	VisionUnit  string       // llama.cpp beside ComfyUI: the "imaging" engine
+	ComfyPort   int          // ComfyUI's own loopback port under "imaging" (the card port serves the VLM)
 	Legacy      []LegacyUnit // the CLI's own modes that can be running on this card
 }
 
@@ -47,34 +50,50 @@ type LegacyUnit struct {
 }
 
 var cards = []Card{
-	{ID: "a", Index: 0, DefaultPort: 8091, LlamaUnit: "nixcard-llama-a", StrataUnit: "nixstrata-a", ComfyUnit: "nixcard-comfy-a", Legacy: []LegacyUnit{
+	{ID: "a", Index: 0, DefaultPort: 8091, LlamaUnit: "nixcard-llama-a", StrataUnit: "nixstrata-a", ComfyUnit: "nixcard-comfy-a", VisionUnit: "nixcard-vision-a", ComfyPort: 8189, Legacy: []LegacyUnit{
 		{"nixllm-split-a", "llama", "nixllm split", 8091}, {"nixllm-double-a", "llama", "nixllm double", 8091},
 		{"nixllm-single-a", "llama", "nixllm single", 8080}, {"nixllm", "llama", "nixllm start (both cards)", 8080},
 		{"nixstrata", "strata", "nixstrata start (both cards)", 8080},
 	}},
-	{ID: "b", Index: 1, DefaultPort: 8092, LlamaUnit: "nixcard-llama-b", StrataUnit: "nixstrata-b", ComfyUnit: "nixcard-comfy-b", Legacy: []LegacyUnit{
+	{ID: "b", Index: 1, DefaultPort: 8092, LlamaUnit: "nixcard-llama-b", StrataUnit: "nixstrata-b", ComfyUnit: "nixcard-comfy-b", VisionUnit: "nixcard-vision-b", ComfyPort: 8190, Legacy: []LegacyUnit{
 		{"nixllm-split-b", "llama", "nixllm split", 8092}, {"nixllm-double-b", "llama", "nixllm double", 8092},
 		{"nixllm-single-b", "llama", "nixllm single", 8080}, {"nixllm", "llama", "nixllm start (both cards)", 8080},
 		{"nixstrata", "strata", "nixstrata start (both cards)", 8080},
 	}},
 }
 
+// Unit is the engine's main unit (its logs, its health): for "imaging", the VLM's.
 func (c Card) Unit(engine string) string {
 	switch engine {
 	case "strata":
 		return c.StrataUnit
 	case "comfy":
 		return c.ComfyUnit
+	case "imaging":
+		return c.VisionUnit
 	}
 	return c.LlamaUnit
+}
+
+// Units is every unit the engine runs on the card ("imaging": the VLM, then ComfyUI).
+func (c Card) Units(engine string) []string {
+	if engine == "imaging" {
+		return []string{c.VisionUnit, c.ComfyUnit}
+	}
+	return []string{c.Unit(engine)}
+}
+
+func (c Card) allUnits() []string {
+	return []string{c.LlamaUnit, c.StrataUnit, c.ComfyUnit, c.VisionUnit}
 }
 
 func (c Card) Station() string { return "gpu-" + c.ID }
 
 // Applied is what the UI last put on a card (cards/<id>/profile.json + port).
 type Applied struct {
-	Profile *Profile
-	Port    int
+	Profile   *Profile
+	Port      int
+	ComfyPort int // cards/<id>/comfy.port (written under "imaging"); 0: ComfyUI serves on Port
 }
 
 func (cfg Config) cardDir(c Card) string { return filepath.Join(cfg.CardsDir, c.ID) }
@@ -85,6 +104,11 @@ func loadApplied(cfg Config, c Card) Applied {
 	if b, err := os.ReadFile(filepath.Join(d, "port")); err == nil {
 		if p, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil {
 			a.Port = p
+		}
+	}
+	if b, err := os.ReadFile(filepath.Join(d, "comfy.port")); err == nil {
+		if p, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil {
+			a.ComfyPort = p
 		}
 	}
 	if b, err := os.ReadFile(filepath.Join(d, "profile.json")); err == nil {
@@ -165,6 +189,15 @@ func checkApply(cfg Config, c Card, p Profile, port int, snap Snapshot, catalog 
 	if snap.Listening[port] && !ownPort {
 		return fmt.Errorf("port %d is already in use on this machine", port)
 	}
+	if p.Engine == "imaging" {
+		if port == c.ComfyPort {
+			return fmt.Errorf("port %d is ComfyUI's under imaging - pick another for the VLM", port)
+		}
+		ownComfy := unitUp(mine.Comfy) && mine.Applied.ComfyPort == c.ComfyPort
+		if snap.Listening[c.ComfyPort] && !ownComfy {
+			return fmt.Errorf("ComfyUI's port %d (127.0.0.1) is already in use on this machine", c.ComfyPort)
+		}
+	}
 	if msg := modelStatus(p, cfg, catalog); msg != "" {
 		return errors.New(msg)
 	}
@@ -189,11 +222,24 @@ func writeCard(cfg Config, c Card, p Profile, port int) error {
 		files["mmproj"] = p.Llama.Mmproj
 	case "strata":
 		files["strata.env"] = strataEnv(p.Strata)
-	case "comfy":
+	case "comfy", "imaging":
 		// comfy.json: what 'nixllm img gen' builds its workflow from; comfy.args: the unit's extra flags
 		cj, _ := json.MarshalIndent(p.Comfy, "", "  ")
 		files["comfy.json"] = string(cj) + "\n"
 		files["comfy.args"] = p.Comfy.ExtraArgs + "\n"
+	}
+	if p.Engine == "imaging" {
+		// the VLM (nixcard-vision-<id>) takes the card port; ComfyUI moves to its loopback comfy.port
+		if err := os.MkdirAll(filepath.Join(d, "vision"), 0o775); err != nil {
+			return err
+		}
+		files["vision/config"] = llamaConfig(p.Llama)
+		files["vision/model"] = p.Llama.Model
+		files["vision/mmproj"] = p.Llama.Mmproj
+		files["comfy.port"] = strconv.Itoa(c.ComfyPort) + "\n"
+	} else if err := os.Remove(filepath.Join(d, "comfy.port")); err != nil && !os.IsNotExist(err) {
+		// without it a plain comfy profile serves on the card port again
+		return err
 	}
 	for name, body := range files {
 		if err := writeFileAtomic(filepath.Join(d, name), []byte(body)); err != nil {
@@ -258,22 +304,33 @@ func applyCard(cfg Config, c Card, p Profile, port int) error {
 	if err := updateStation(cfg, c, port); err != nil {
 		return fmt.Errorf("badger station map: %w", err)
 	}
-	unit := c.Unit(p.Engine)
-	for _, other := range []string{c.LlamaUnit, c.StrataUnit, c.ComfyUnit} {
-		if other == unit {
+	want := c.Units(p.Engine)
+	for _, other := range c.allUnits() {
+		if slices.Contains(want, other) {
 			continue
 		}
 		if err := systemctl(cfg, "stop", other); err != nil {
 			return err
 		}
 	}
-	_ = systemctl(cfg, "reset-failed", unit) // clears a crash loop's start limit; fails harmlessly if none
-	return systemctl(cfg, "--no-block", "restart", unit)
+	return restartUnits(cfg, want)
+}
+
+// restartUnits restarts each unit without waiting; reset-failed first clears a crash loop's start
+// limit (it fails harmlessly when there is none).
+func restartUnits(cfg Config, units []string) error {
+	for _, u := range units {
+		_ = systemctl(cfg, "reset-failed", u)
+		if err := systemctl(cfg, "--no-block", "restart", u); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func stopCard(cfg Config, c Card) error {
 	var errs []string
-	for _, u := range []string{c.LlamaUnit, c.StrataUnit, c.ComfyUnit} {
+	for _, u := range c.allUnits() {
 		if err := systemctl(cfg, "--no-block", "stop", u); err != nil {
 			errs = append(errs, err.Error())
 		}
@@ -285,7 +342,5 @@ func stopCard(cfg Config, c Card) error {
 }
 
 func restartCard(cfg Config, c Card, engine string) error {
-	unit := c.Unit(engine)
-	_ = systemctl(cfg, "reset-failed", unit)
-	return systemctl(cfg, "--no-block", "restart", unit)
+	return restartUnits(cfg, c.Units(engine))
 }

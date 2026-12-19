@@ -282,6 +282,20 @@ in
 						options.baseURL = "http://192.168.2.149:8092/v1";
 						models."Qwen3.8-27B-Q4_K_M.gguf" = { name = "Local Qwen (IP B)"; attachment = false; modalities = { input = [ "text" ]; output = [ "text" ]; }; };
 					};
+					# Image recognition: the VLM of nixllm-profiles.nix's qwen3-vl-8b / imaging-zimage-qwen3vl,
+					# put on gpu-a (port 8091) in 'nixllm ui'. One model per port, so the name is cosmetic.
+					provider."home-nixllm-vision" = {
+						npm = "@ai-sdk/openai-compatible";
+						name = "nixllm vision (GPU A)";
+						options.baseURL = "http://nixllm:8091/v1";
+						models."qwen3-vl-8b" = { name = "Qwen3-VL 8B (vision)"; attachment = true; modalities = { input = [ "text" "image" ]; output = [ "text" ]; }; };
+					};
+					provider."home-nixllm-vision-ip" = {
+						npm = "@ai-sdk/openai-compatible";
+						name = "nixllm vision (GPU A, IP)";
+						options.baseURL = "http://192.168.2.149:8091/v1";
+						models."qwen3-vl-8b" = { name = "Qwen3-VL 8B (vision, IP)"; attachment = true; modalities = { input = [ "text" "image" ]; output = [ "text" ]; }; };
+					};
 				};
 			};
 		};

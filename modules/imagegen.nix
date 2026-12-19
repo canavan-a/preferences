@@ -47,11 +47,14 @@ let
 	comfyPkg = config.services.comfyui.package;
 
 	# A nixllm-ui card, 'comfy' engine: the same ComfyUI, pinned to one GPU, on the card's port.
-	# Reads cards/<n>/port (written by the UI / 'nixllm img start') and cards/<n>/comfy.args.
+	# Reads cards/<n>/port (written by the UI / 'nixllm img start') and cards/<n>/comfy.args. Under the
+	# 'imaging' engine the card port belongs to the VLM (nixcard-vision-<n>, wrx80-local-ai.nix) and the UI
+	# writes cards/<n>/comfy.port (8189 gpu-a / 8190 gpu-b, loopback): that one wins when present.
 	mkCardLaunch = n: let i = cardInstances.${n}; in pkgs.writeShellScript "nixcard-comfy-${n}-launch" ''
 		set -euo pipefail
 		PORT="${toString i.port}"
 		if [ -s "${cardsDir}/${n}/port" ]; then PORT="$(tr -dc 0-9 < "${cardsDir}/${n}/port")"; fi
+		if [ -s "${cardsDir}/${n}/comfy.port" ]; then PORT="$(tr -dc 0-9 < "${cardsDir}/${n}/comfy.port")"; fi
 		ARGS=""
 		if [ -f "${cardsDir}/${n}/comfy.args" ]; then ARGS="$(cat "${cardsDir}/${n}/comfy.args")"; fi
 		echo "nixllm: starting ComfyUI on GPU ${toString i.gpu}, 127.0.0.1:$PORT"
@@ -64,6 +67,7 @@ let
 	'';
 
 	# Every other server that wants this card's VRAM (and the standalone ComfyUI, which sees both).
+	# nixcard-vision-<n> is left out on purpose: it is the VLM that shares the card under 'imaging'.
 	mkCardConflicts = n: [
 		"nixcard-llama-${n}.service" "nixstrata-${n}.service" "comfyui.service"
 		"nixllm.service" "nixllm-single-a.service" "nixllm-single-b.service"
@@ -212,6 +216,11 @@ let
 				echo "$p"
 			}
 
+			# where the card's ComfyUI listens: comfy.port under 'imaging' (the VLM has the card port)
+			comfy_port() {
+				if [ -s "$CARDS/$1/comfy.port" ]; then tr -dc 0-9 < "$CARDS/$1/comfy.port"; echo; else card_port "$1"; fi
+			}
+
 			hf_token() {
 				if [ -n "''${HF_TOKEN:-}" ]; then printf '%s' "$HF_TOKEN"
 				elif [ -s "$TOKEN_F" ]; then cat "$TOKEN_F"
@@ -258,7 +267,7 @@ let
 
 			stop_card_engines() {
 				local n="$1" u
-				for u in "nixcard-llama-$n" "nixstrata-$n" "nixcard-comfy-$n"; do
+				for u in "nixcard-llama-$n" "nixcard-vision-$n" "nixstrata-$n" "nixcard-comfy-$n"; do
 					sudo "$SYSTEMCTL" stop "$u" || true
 				done
 			}
@@ -311,6 +320,7 @@ let
 							printf '%s\n' "$spec" | put "$d/comfy.json"
 							printf '%s\n' "$args" | put "$d/comfy.args"
 							printf '%s\n' "$port" | put "$d/port"
+							rm -f "$d/comfy.port"   # a plain comfy profile serves on the card port
 							stop_card_engines "$target"
 							sudo "$SYSTEMCTL" reset-failed "$(card_unit "$target")" 2>/dev/null || true
 							sudo "$SYSTEMCTL" --no-block restart "$(card_unit "$target")"
@@ -341,7 +351,7 @@ let
 						u="$(card_unit "$n")"
 						if [ "$(systemctl is-active "$u")" = active ]; then
 							found=1
-							port="$(card_port "$n")"
+							port="$(comfy_port "$n")"
 							printf 'gpu-%s  %-10s 127.0.0.1:%s  %s\n' "$n" active "$port" \
 								"$(jq -r '.name // "?"' "$CARDS/$n/profile.json" 2>/dev/null)"
 						fi
@@ -374,7 +384,7 @@ let
 					spec_f=""; port=""; unit=""
 					for n in ''${card:-a b}; do
 						if [ "$(systemctl is-active "$(card_unit "$n")")" = active ]; then
-							spec_f="$CARDS/$n/comfy.json"; port="$(card_port "$n")"; unit="$(card_unit "$n")"; break
+							spec_f="$CARDS/$n/comfy.json"; port="$(comfy_port "$n")"; unit="$(card_unit "$n")"; break
 						fi
 					done
 					if [ -z "$port" ] && [ -z "$card" ] && [ "$(systemctl is-active comfyui)" = active ]; then
@@ -488,6 +498,7 @@ in
 		conflicts = [
 			"nixcard-comfy-a.service" "nixcard-comfy-b.service"
 			"nixcard-llama-a.service" "nixcard-llama-b.service" "nixstrata-a.service" "nixstrata-b.service"
+			"nixcard-vision-a.service" "nixcard-vision-b.service"
 			"nixllm.service" "nixllm-single-a.service" "nixllm-single-b.service"
 			"nixllm-double-a.service" "nixllm-double-b.service" "nixllm-split-a.service" "nixllm-split-b.service"
 			"nixstrata.service"

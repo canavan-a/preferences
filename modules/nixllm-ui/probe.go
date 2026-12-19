@@ -55,10 +55,11 @@ type CardSnap struct {
 	Llama   UnitState
 	Strata  UnitState
 	Comfy   UnitState
-	Legacy  string // a CLI-mode unit running on the card instead of the UI's ("" if none)
-	Mode    string // its mode, e.g. "nixllm split"
-	Port    int    // the port the card serves on now (the legacy unit's, else the applied one)
-	Engine  string // the engine whose unit is up, or the applied one when both are down
+	Vision  UnitState // the VLM beside ComfyUI ("imaging")
+	Legacy  string    // a CLI-mode unit running on the card instead of the UI's ("" if none)
+	Mode    string    // its mode, e.g. "nixllm split"
+	Port    int       // the port the card serves on now (the legacy unit's, else the applied one)
+	Engine  string    // the engine whose unit is up, or the applied one when both are down
 	Phase   Phase
 	Since   time.Time
 	Detail  string  // loading progress / failure reason
@@ -83,7 +84,7 @@ func probe(cfg Config) Snapshot {
 	var units []string
 	seen := map[string]bool{}
 	for _, c := range cards {
-		units = append(units, c.LlamaUnit, c.StrataUnit, c.ComfyUnit)
+		units = append(units, c.allUnits()...)
 		for _, l := range c.Legacy {
 			if !seen[l.Unit] {
 				seen[l.Unit] = true
@@ -104,7 +105,7 @@ func probe(cfg Config) Snapshot {
 		cs := &s.Cards[i]
 		cs.Applied = loadApplied(cfg, c)
 		cs.Port = cs.Applied.Port
-		cs.Llama, cs.Strata, cs.Comfy = us[c.LlamaUnit], us[c.StrataUnit], us[c.ComfyUnit]
+		cs.Llama, cs.Strata, cs.Comfy, cs.Vision = us[c.LlamaUnit], us[c.StrataUnit], us[c.ComfyUnit], us[c.VisionUnit]
 		if c.Index < len(gpus) {
 			cs.GPU = gpus[c.Index]
 		}
@@ -135,6 +136,14 @@ func classify(cfg Config, c Card, cs *CardSnap, us map[string]UnitState) {
 	unit := ""
 	engineLog := filepath.Join(cfg.StrataState, "strata-"+c.ID+".log")
 	switch {
+	case unitUp(cs.Vision):
+		// imaging: the VLM is the card's main unit; ComfyUI beside it is checked below
+		cs.Engine, u, unit = "imaging", cs.Vision, c.VisionUnit
+		if cs.Comfy.Active == "failed" {
+			cs.Phase, cs.Since = PhaseFailed, cs.Comfy.Since
+			cs.Detail = "ComfyUI: " + lastLog(cfg, c.ComfyUnit, "comfy", engineLog, true)
+			return
+		}
 	case unitUp(cs.Llama):
 		cs.Engine, u, unit = "llama", cs.Llama, c.LlamaUnit
 	case unitUp(cs.Comfy):
@@ -157,6 +166,12 @@ func classify(cfg Config, c Card, cs *CardSnap, us map[string]UnitState) {
 		}
 		if cs.Applied.Profile != nil && cs.Applied.Profile.Engine == "comfy" {
 			cs.Engine, unit = "comfy", c.ComfyUnit
+		}
+		if cs.Applied.Profile != nil && cs.Applied.Profile.Engine == "imaging" {
+			cs.Engine, unit = "imaging", c.VisionUnit
+			if us[unit].Active != "failed" && us[c.ComfyUnit].Active == "failed" {
+				unit = c.ComfyUnit // the VLM stopped cleanly; ComfyUI is what broke
+			}
 		}
 		if us[unit].Active == "failed" {
 			cs.Phase = PhaseFailed
@@ -187,9 +202,16 @@ func classify(cfg Config, c Card, cs *CardSnap, us map[string]UnitState) {
 	switch cs.Engine {
 	case "comfy":
 		// ComfyUI has no /health; /system_stats answers once the server is up (models load per job)
-		ready = comfyUp(cs.Port)
+		ready = comfyUp(cs.ComfyPort())
 	case "llama":
 		ready = code == 200 && body["status"] == "ok"
+	case "imaging":
+		ready = code == 200 && body["status"] == "ok"
+		if ready && !comfyUp(cs.ComfyPort()) {
+			cs.Phase = PhaseLoading
+			cs.Detail = "VLM ready; ComfyUI starting on 127.0.0.1:" + strconv.Itoa(cs.ComfyPort())
+			return
+		}
 	case "strata":
 		loaded, has := body["loaded"].(bool)
 		ready = code == 200 && body["status"] == "ok" && (!has || loaded)
@@ -200,6 +222,14 @@ func classify(cfg Config, c Card, cs *CardSnap, us map[string]UnitState) {
 	}
 	cs.Phase = PhaseLoading
 	cs.Detail = lastLog(cfg, unit, cs.Engine, engineLog, false)
+}
+
+// ComfyPort is where the card's ComfyUI listens: its own port under "imaging", else the card's.
+func (cs CardSnap) ComfyPort() int {
+	if cs.Applied.ComfyPort != 0 {
+		return cs.Applied.ComfyPort
+	}
+	return cs.Port
 }
 
 func comfyUp(port int) bool {
