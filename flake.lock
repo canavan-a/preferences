@@ -882,11 +882,11 @@
         "nixpkgs-unstable": "nixpkgs-unstable_2"
       },
       "locked": {
-        "lastModified": 1797802319,
-        "narHash": "sha256-tnknbADci4n+dsMu1AIf6l7pagjQ5X9FCHm2x10E9NA=",
+        "lastModified": 1797803244,
+        "narHash": "sha256-0esN3bhaV0/kTQ9tix7y1tbf4U/DaM2CZH324Z06FQU=",
         "owner": "canavan-a",
         "repo": "super-badger",
-        "rev": "cf427ae4e6469b9fc8cf63bde1cfac13aea31501",
+        "rev": "c1361d8d5c20c0843fb82b2b1337804d66a98d19",
         "type": "github"
       },
       "original": {
