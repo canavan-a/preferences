@@ -20,6 +20,13 @@
 		#   sudo install -D -m 600 /dev/stdin /etc/supermatrix/env
 		# with SUPERMATRIX_SMTP_HOST/_PORT/_EMAIL/_APP_PASSWORD lines.
 		environmentFile = "/etc/supermatrix/env";
+		# Ports public bridges may use (opened in the firewall too; the EC2
+		# security group must match). For sippy-cup (modules/sippycup.nix):
+		# app audio 10200, VoIP.ms audio 10000-10018, TURN 5349.
+		publicBridges = {
+			ports = [ 10200 5349 ];
+			portRanges = [ { from = 10000; to = 10018; } ];
+		};
 	};
 
 	# A relay on the server's own box, for services that run here (sippy-cup):
