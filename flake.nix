@@ -27,6 +27,7 @@
 	super-chat.url = "github:canavan-a/super-chat";
 	super-atlas.url = "github:canavan-a/super-atlas";
 	super-matrix.url = "github:canavan-a/super-matrix";
+	sippy-cup.url = "github:canavan-a/sippy-cup";
 	super-pages.url = "github:canavan-a/super-pages";
 	super-calendar.url = "github:canavan-a/super-calendar";
 	music-bot.url = "github:canavan-a/music-bot-super-chat";
@@ -36,7 +37,7 @@
   };
 
 
-  outputs = { self, nixpkgs, nixos-hardware, home-manager, stylix, home-server, open-lock, fleetman, nixpkgs-unstable, horus-33, super-badger, super-chat, super-atlas, super-matrix, super-pages, super-calendar, music-bot, comfyui-nix, ... } @ inputs:
+  outputs = { self, nixpkgs, nixos-hardware, home-manager, stylix, home-server, open-lock, fleetman, nixpkgs-unstable, horus-33, super-badger, super-chat, super-atlas, super-matrix, sippy-cup, super-pages, super-calendar, music-bot, comfyui-nix, ... } @ inputs:
   	let 
   	unstable = import nixpkgs-unstable {
   		system = "x86_64-linux";
@@ -191,6 +192,8 @@
 				./modules/matrix.nix
 				./modules/supermatrix.nix
 				super-matrix.nixosModules.default
+				./modules/sippycup.nix
+				sippy-cup.nixosModules.default
 			];
 		};
 
