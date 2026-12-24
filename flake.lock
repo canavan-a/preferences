@@ -844,11 +844,11 @@
         "nixpkgs": "nixpkgs_8"
       },
       "locked": {
-        "lastModified": 1798131896,
-        "narHash": "sha256-KI8HtHexM5GhY5Hhb8Awd2v+IVCYFmQ6pPTCutoCYr4=",
+        "lastModified": 1798132402,
+        "narHash": "sha256-QWLT9C6inAyc5oA1B3ehVWO2JJ6W5zt5pGUqaaMynIk=",
         "owner": "canavan-a",
         "repo": "sippy-cup",
-        "rev": "220d001b29a7f873ba43a78c04ea5453e636c518",
+        "rev": "078847b12d956453b3c35fb660b6614b5433ffe7",
         "type": "github"
       },
       "original": {

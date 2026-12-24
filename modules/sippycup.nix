@@ -17,6 +17,7 @@
 	# Secrets, put on the box once (never in this repo):
 	#   sudo install -Dm600 /dev/stdin /etc/sippycup/root-password   # the app sign-in
 	#   sudo install -Dm600 /dev/stdin /etc/sippycup/sip-password    # the sub account's SIP password
+	#   /etc/sippycup/voipms-api-user, voipms-api-password, webhook-secret (same way)
 	services.sippycup = {
 		enable = true;
 		rootPasswordFile = "/etc/sippycup/root-password";
@@ -40,9 +41,14 @@
 			#   turn.host = "turn.<domain>";
 			#   turn.listenPort = 15349;
 		};
-		# Picture messages (MMS) need the VoIP.ms REST API: set
-		# voipms.apiUser (the account email) and voipms.apiPasswordFile /
-		# voipms.webhookSecretFile, e.g. /etc/sippycup/voipms-api-password.
+		# Picture messages (MMS): the VoIP.ms REST API (allow 13.184.85.196 in
+		# the portal's API settings) and the DID's webhook, whose URL ends in
+		# the webhook secret. All three files live only on the box.
+		voipms = {
+			apiUserFile = "/etc/sippycup/voipms-api-user";
+			apiPasswordFile = "/etc/sippycup/voipms-api-password";
+			webhookSecretFile = "/etc/sippycup/webhook-secret";
+		};
 		openFirewall = false; # Super Matrix owns the public ports
 	};
 }
