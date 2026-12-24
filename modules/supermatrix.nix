@@ -21,4 +21,16 @@
 		# with SUPERMATRIX_SMTP_HOST/_PORT/_EMAIL/_APP_PASSWORD lines.
 		environmentFile = "/etc/supermatrix/env";
 	};
+
+	# A relay on the server's own box, for services that run here (sippy-cup):
+	# bridges to it reach 127.0.0.1 with no hop off the machine. Pinned to
+	# QUIC so call audio never rides inside TCP. Add the relay in the app,
+	# then put its token (smr_…) on the box once:
+	#   sudo install -Dm600 /dev/stdin /etc/supermatrix/relay-token
+	services.supermatrix-relay = {
+		enable = true;
+		serverUrl = "https://aidan.supermatrix.io";
+		transport = "quic";
+		tokenFile = "/etc/supermatrix/relay-token";
+	};
 }

@@ -71,16 +71,16 @@
     "comfyui": {
       "flake": false,
       "locked": {
-        "lastModified": 1797289197,
-        "narHash": "sha256-8ew1wqgDIgqUXKUAXRQ5+FZHdwvknhh82QBsMzGhPOM=",
+        "lastModified": 1797970153,
+        "narHash": "sha256-gZmw9PeNw3ciwHGnoBujQWaExzGykNFVaAlV6dIWyY4=",
         "owner": "Comfy-Org",
         "repo": "ComfyUI",
-        "rev": "81ede5430d11d1b4020e8bf0d84fbf990896696e",
+        "rev": "908b255d84823bcd8449ce149bdd1ef3706a6490",
         "type": "github"
       },
       "original": {
         "owner": "Comfy-Org",
-        "ref": "v0.49.0",
+        "ref": "v0.50.0",
         "repo": "ComfyUI",
         "type": "github"
       }
@@ -92,11 +92,11 @@
         "nixpkgs": "nixpkgs"
       },
       "locked": {
-        "lastModified": 1797441904,
-        "narHash": "sha256-UO3+N75WrmGdmV1JBEPCz5t9+j2CEnP93yOcSLf5yrc=",
+        "lastModified": 1798096649,
+        "narHash": "sha256-6GLgHeEVnE9Zq+GcOrBddGqcGxhLQERXNWFvgM7qWm0=",
         "owner": "utensils",
         "repo": "comfyui-nix",
-        "rev": "9fa0dbaf768ab31be1850a2c41fb2a7411eec72c",
+        "rev": "e0e90e32c8ffbf7b49b9deb5011618617e1bcf42",
         "type": "github"
       },
       "original": {
@@ -440,11 +440,11 @@
         "nixpkgs": "nixpkgs_5"
       },
       "locked": {
-        "lastModified": 1797081500,
-        "narHash": "sha256-9IrIkP24q8lL2Qz/8d5hYRzlhDS9XdkPXGpvbwTc368=",
+        "lastModified": 1797933450,
+        "narHash": "sha256-xjuiIqhOLyxfK163UxnnctDbedzKKRkDQzD9FY74Fig=",
         "owner": "NixOS",
         "repo": "nixos-hardware",
-        "rev": "30df15cf202a5afb53eb10139ae6b8dc7ab2c920",
+        "rev": "aad6797258890a23f1199530403b552d09c75ac6",
         "type": "github"
       },
       "original": {
@@ -471,11 +471,11 @@
     },
     "nixpkgs-brave": {
       "locked": {
-        "lastModified": 1797801995,
-        "narHash": "sha256-s1O6bLPTz2hEk3zDp85/DtiD40sHAhWzTa5SzZkmK+M=",
+        "lastModified": 1798129761,
+        "narHash": "sha256-BCab8/ruoDrUtOrgQk96iNRmH516fz8rfdyPz+tp+D4=",
         "owner": "nixos",
         "repo": "nixpkgs",
-        "rev": "9446925df850950524ed532e01e74dad3cb26569",
+        "rev": "13182758e9b40496ba1646aff795073887961601",
         "type": "github"
       },
       "original": {
@@ -662,11 +662,11 @@
     },
     "nixpkgs_5": {
       "locked": {
-        "lastModified": 1796541329,
-        "narHash": "sha256-JrxHJS0a3/yfWFvNxtZHtzHxy4xkAbDoJtRHNwe8sEE=",
-        "rev": "f13cc2263db2091fb4650f8029eb334455cbde33",
+        "lastModified": 1797333387,
+        "narHash": "sha256-Tc0WyYoS6/KxHqm+f/ooxVXN+gkCKskTbI52wMeiFdI=",
+        "rev": "0e38b80e89954d74990f056730ca713b6d95cdd6",
         "type": "tarball",
-        "url": "https://releases.nixos.org/nixos/unstable/nixos-27.05pre1137158.f13cc2263db2/nixexprs.tar.xz"
+        "url": "https://releases.nixos.org/nixos/unstable/nixos-27.05pre1143173.0e38b80e8995/nixexprs.tar.xz"
       },
       "original": {
         "type": "tarball",
@@ -675,11 +675,11 @@
     },
     "nixpkgs_6": {
       "locked": {
-        "lastModified": 1797719385,
-        "narHash": "sha256-UgwRsfGoNoMjKFOyAY/xWPsF2XcxUUAt54h///W4ceU=",
+        "lastModified": 1797992934,
+        "narHash": "sha256-87L3IbZXHiTMm++tTFFuX8MmiGxnsxYRj16TOZ4z6iw=",
         "owner": "nixos",
         "repo": "nixpkgs",
-        "rev": "278fc0985ac9e8660f513971a9192699f0b63dd1",
+        "rev": "a70507a5bf7d2cf17e49402ec3da4471a4d2867d",
         "type": "github"
       },
       "original": {
@@ -939,11 +939,11 @@
         "nixpkgs": "nixpkgs_13"
       },
       "locked": {
-        "lastModified": 1797219356,
-        "narHash": "sha256-TTr+t2iw3IFIvdFFd8jysevIkskCm0wRub9cY7lkuug=",
+        "lastModified": 1798130240,
+        "narHash": "sha256-EtyVAeBjLxfJ1IORYnj1esygr+Aa8uSjuSjI33DjwmQ=",
         "owner": "canavan-a",
         "repo": "super-matrix",
-        "rev": "4d1981b2712a1766f9fcb9b8ffc2758b06bb448e",
+        "rev": "bad62c65f1fc7a63a11941d4a5410a8f4292e992",
         "type": "github"
       },
       "original": {
