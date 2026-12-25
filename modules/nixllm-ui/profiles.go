@@ -23,6 +23,7 @@ type LlamaSpec struct {
 	SampleArgs string `json:"sampleArgs"`
 	ExtraArgs  string `json:"extraArgs"`
 	APIKey     string `json:"apiKey,omitempty"` // "off": no API key on this card (default: the box key, if set)
+	RamGB      int    `json:"ramGB,omitempty"`  // system RAM the model holds, when that is a lot (experts kept off the card)
 }
 
 // StrataSpec is a Strata profile: the STRATA_* settings nixstrata-config.py reads.
@@ -31,6 +32,14 @@ type StrataSpec struct {
 	Ctx        int    `json:"ctx"`
 	Effort     string `json:"effort"`
 	APIMonitor bool   `json:"apiMonitor"`
+}
+
+// CarnelianSpec is a Carnelian profile, read by nixcarnelian-config.py. Model is a key of carnelian.nix's catalog.
+type CarnelianSpec struct {
+	Model  string `json:"model"`
+	Ctx    int    `json:"ctx"`
+	Effort string `json:"effort"`           // none | low | high | max
+	APIKey string `json:"apiKey,omitempty"` // "off": no API key on this card (default: the box key, if set)
 }
 
 // ComfyFile is one file of an image-gen model: where to fetch it and which models/ folder of ComfyUI
@@ -89,14 +98,15 @@ type Download struct {
 }
 
 type Profile struct {
-	Name        string      `json:"name"`
-	Description string      `json:"description"`
-	Engine      string      `json:"engine"` // "llama" | "strata" | "comfy" | "imaging" (comfy + a llama VLM, one card)
-	Llama       *LlamaSpec  `json:"llama,omitempty"`
-	Strata      *StrataSpec `json:"strata,omitempty"`
-	Comfy       *ComfySpec  `json:"comfy,omitempty"`
-	Download    *Download   `json:"download,omitempty"`
-	Local       bool        `json:"-"` // saved from the UI, not from Nix
+	Name        string         `json:"name"`
+	Description string         `json:"description"`
+	Engine      string         `json:"engine"` // "llama" | "strata" | "carnelian" | "comfy" | "imaging" (comfy + a llama VLM, one card)
+	Llama       *LlamaSpec     `json:"llama,omitempty"`
+	Strata      *StrataSpec    `json:"strata,omitempty"`
+	Carnelian   *CarnelianSpec `json:"carnelian,omitempty"`
+	Comfy       *ComfySpec     `json:"comfy,omitempty"`
+	Download    *Download      `json:"download,omitempty"`
+	Local       bool           `json:"-"` // saved from the UI, not from Nix
 }
 
 func (p Profile) ModelLabel() string {
@@ -108,6 +118,10 @@ func (p Profile) ModelLabel() string {
 	case "strata":
 		if p.Strata != nil {
 			return p.Strata.Model
+		}
+	case "carnelian":
+		if p.Carnelian != nil {
+			return p.Carnelian.Model
 		}
 	case "comfy":
 		if p.Comfy != nil {
@@ -128,6 +142,9 @@ func (p Profile) Ctx() int {
 	if p.Strata != nil {
 		return p.Strata.Ctx
 	}
+	if p.Carnelian != nil {
+		return p.Carnelian.Ctx
+	}
 	if p.Comfy != nil {
 		return p.Comfy.Width // no context window: the list shows the image width
 	}
@@ -143,6 +160,15 @@ func (p Profile) validate() error {
 	case "strata":
 		if p.Strata == nil || p.Strata.Model == "" {
 			return fmt.Errorf("profile %s: strata.model is required", p.Name)
+		}
+	case "carnelian":
+		if p.Carnelian == nil || p.Carnelian.Model == "" {
+			return fmt.Errorf("profile %s: carnelian.model is required", p.Name)
+		}
+		switch p.Carnelian.Effort {
+		case "", "none", "low", "high", "max":
+		default:
+			return fmt.Errorf("profile %s: carnelian.effort must be none, low, high or max", p.Name)
 		}
 	case "comfy":
 		return p.validateComfy()
@@ -259,6 +285,58 @@ type StrataModel struct {
 	About string   `json:"about"`
 	Dir   string   `json:"dir"`
 	Files []string `json:"files"`
+	RamGB int      `json:"ram_gb"`
+}
+
+// CarnelianModel is an entry of carnelian.nix's catalog.
+type CarnelianModel struct {
+	Dir    string `json:"dir"`
+	MaxCtx int    `json:"maxCtx"`
+	RamGB  int    `json:"ramGB"`
+	Ready  string `json:"ready"` // exists once the model is converted for the engine
+	Files  []struct {
+		Name string `json:"name"`
+	} `json:"files"`
+}
+
+func loadCarnelianCatalog(path string) map[string]CarnelianModel {
+	m := map[string]CarnelianModel{}
+	if b, err := os.ReadFile(path); err == nil {
+		_ = json.Unmarshal(b, &m)
+	}
+	return m
+}
+
+func carnelianStatus(p Profile, cfg Config) string {
+	m, ok := loadCarnelianCatalog(cfg.CarnelianCatalog)[p.Carnelian.Model]
+	if !ok {
+		return "not in the nixcarnelian catalog: " + p.Carnelian.Model
+	}
+	if p.Carnelian.Ctx > m.MaxCtx {
+		return fmt.Sprintf("context is over this model's limit of %s", commas(m.MaxCtx))
+	}
+	for _, f := range m.Files {
+		if _, err := os.Stat(filepath.Join(m.Dir, f.Name)); err != nil {
+			return "model not downloaded (d: download)"
+		}
+	}
+	if _, err := os.Stat(m.Ready); err != nil {
+		return "not converted for Carnelian yet (d: convert)"
+	}
+	return ""
+}
+
+// profileRAM is roughly how many GB of system RAM a profile's engine holds (0: little, or not known).
+func profileRAM(p Profile, cfg Config, catalog map[string]StrataModel) int {
+	switch p.Engine {
+	case "llama":
+		return p.Llama.RamGB
+	case "strata":
+		return catalog[p.Strata.Model].RamGB
+	case "carnelian":
+		return loadCarnelianCatalog(cfg.CarnelianCatalog)[p.Carnelian.Model].RamGB
+	}
+	return 0
 }
 
 func loadCatalog(path string) map[string]StrataModel {
@@ -281,6 +359,8 @@ func modelStatus(p Profile, cfg Config, catalog map[string]StrataModel) string {
 			return "VLM: " + msg
 		}
 		return comfyStatus(p, cfg)
+	case "carnelian":
+		return carnelianStatus(p, cfg)
 	case "strata":
 		m, ok := catalog[p.Strata.Model]
 		if !ok {
@@ -335,6 +415,9 @@ func comfyStatus(p Profile, cfg Config) string {
 func downloadCommand(p Profile) string {
 	if p.Engine == "strata" && p.Strata != nil {
 		return "nixstrata pull " + shQuote(p.Strata.Model)
+	}
+	if p.Engine == "carnelian" && p.Carnelian != nil {
+		return "nixcarnelian pull " + shQuote(p.Carnelian.Model)
 	}
 	var parts []string
 	if p.Engine != "comfy" && p.Download != nil {

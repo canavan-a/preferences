@@ -165,6 +165,9 @@ let
 	# the Strata servers the badger endpoint knows: PORT=UNIT:CONFIG (see strata/nixstrata-badger.py)
 	badgerServers = [ "${toString port}=nixstrata.service:${stateDir}/strata.json" ]
 		++ lib.mapAttrsToList (n: i: "${toString i.port}=nixstrata-${n}.service:${stateDir}/strata-${n}.json")
+			doubleInstances
+		# carnelian.nix's cards: a Strata fork with the same /metrics
+		++ lib.mapAttrsToList (n: i: "${toString i.port}=nixcard-carnelian-${n}.service:/var/lib/nixcarnelian/card-${n}.json")
 			doubleInstances;
 
 	nixstrataCli = pkgs.writeShellApplication {
@@ -791,7 +794,7 @@ in
 		configName = "strata-${n}.json";
 		servicePort = i.port;
 		instArgs = "${n} ${toString i.gpu} ${toString i.port} ${arenaDir}";
-		conflicts = nixllmUnits ++ [ (nixllmSplitUnit n) ];
+		conflicts = nixllmUnits ++ [ (nixllmSplitUnit n) "nixcard-carnelian-${n}.service" ];
 		extra = {
 			unitConfig.RequiresMountsFor = arenaDir;
 			serviceConfig = {

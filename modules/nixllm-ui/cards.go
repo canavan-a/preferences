@@ -14,32 +14,36 @@ import (
 
 // Config is where everything lives; the defaults match wrx80-local-ai.nix / nixstrata.nix.
 type Config struct {
-	ProfilesFile string // Nix profiles (JSON)
-	LocalDir     string // UI-saved profiles
-	CardsDir     string // per-card state: <CardsDir>/<a|b>/...
-	StationMap   string // Super Badger station map (NAME=PORT[:GPU])
-	BadgerKey    string // Super Badger API key file
-	BadgerURL    string
-	ComfyDir     string // /var/lib/comfyui
-	StrataState  string // /var/lib/nixstrata
-	Catalog      string // nixstrata catalog JSON
-	Systemctl    string
-	PortMin      int
-	PortMax      int
-	Demo         bool
+	ProfilesFile     string // Nix profiles (JSON)
+	LocalDir         string // UI-saved profiles
+	CardsDir         string // per-card state: <CardsDir>/<a|b>/...
+	StationMap       string // Super Badger station map (NAME=PORT[:GPU])
+	BadgerKey        string // Super Badger API key file
+	BadgerURL        string
+	ComfyDir         string // /var/lib/comfyui
+	StrataState      string // /var/lib/nixstrata
+	Catalog          string // nixstrata catalog JSON
+	CarnelianState   string // /var/lib/nixcarnelian
+	CarnelianCatalog string // nixcarnelian catalog JSON
+	RAMLimitGB       int    // the most the two cards' engines may hold in system RAM together
+	Systemctl        string
+	PortMin          int
+	PortMax          int
+	Demo             bool
 }
 
 // Card is one GPU. Index is its HIP number (the order ROCm, Strata and the launch script use).
 type Card struct {
-	ID          string // "a" | "b"
-	Index       int
-	DefaultPort int
-	LlamaUnit   string
-	StrataUnit  string
-	ComfyUnit   string
-	VisionUnit  string       // llama.cpp beside ComfyUI: the "imaging" engine
-	ComfyPort   int          // ComfyUI's own loopback port under "imaging" (the card port serves the VLM)
-	Legacy      []LegacyUnit // the CLI's own modes that can be running on this card
+	ID            string // "a" | "b"
+	Index         int
+	DefaultPort   int
+	LlamaUnit     string
+	StrataUnit    string
+	CarnelianUnit string
+	ComfyUnit     string
+	VisionUnit    string       // llama.cpp beside ComfyUI: the "imaging" engine
+	ComfyPort     int          // ComfyUI's own loopback port under "imaging" (the card port serves the VLM)
+	Legacy        []LegacyUnit // the CLI's own modes that can be running on this card
 }
 
 // LegacyUnit is a unit of 'nixllm single/double/split' or 'nixstrata start': shown, not managed - applying a
@@ -50,12 +54,12 @@ type LegacyUnit struct {
 }
 
 var cards = []Card{
-	{ID: "a", Index: 0, DefaultPort: 8091, LlamaUnit: "nixcard-llama-a", StrataUnit: "nixstrata-a", ComfyUnit: "nixcard-comfy-a", VisionUnit: "nixcard-vision-a", ComfyPort: 8189, Legacy: []LegacyUnit{
+	{ID: "a", Index: 0, DefaultPort: 8091, LlamaUnit: "nixcard-llama-a", StrataUnit: "nixstrata-a", CarnelianUnit: "nixcard-carnelian-a", ComfyUnit: "nixcard-comfy-a", VisionUnit: "nixcard-vision-a", ComfyPort: 8189, Legacy: []LegacyUnit{
 		{"nixllm-split-a", "llama", "nixllm split", 8091}, {"nixllm-double-a", "llama", "nixllm double", 8091},
 		{"nixllm-single-a", "llama", "nixllm single", 8080}, {"nixllm", "llama", "nixllm start (both cards)", 8080},
 		{"nixstrata", "strata", "nixstrata start (both cards)", 8080},
 	}},
-	{ID: "b", Index: 1, DefaultPort: 8092, LlamaUnit: "nixcard-llama-b", StrataUnit: "nixstrata-b", ComfyUnit: "nixcard-comfy-b", VisionUnit: "nixcard-vision-b", ComfyPort: 8190, Legacy: []LegacyUnit{
+	{ID: "b", Index: 1, DefaultPort: 8092, LlamaUnit: "nixcard-llama-b", StrataUnit: "nixstrata-b", CarnelianUnit: "nixcard-carnelian-b", ComfyUnit: "nixcard-comfy-b", VisionUnit: "nixcard-vision-b", ComfyPort: 8190, Legacy: []LegacyUnit{
 		{"nixllm-split-b", "llama", "nixllm split", 8092}, {"nixllm-double-b", "llama", "nixllm double", 8092},
 		{"nixllm-single-b", "llama", "nixllm single", 8080}, {"nixllm", "llama", "nixllm start (both cards)", 8080},
 		{"nixstrata", "strata", "nixstrata start (both cards)", 8080},
@@ -67,6 +71,8 @@ func (c Card) Unit(engine string) string {
 	switch engine {
 	case "strata":
 		return c.StrataUnit
+	case "carnelian":
+		return c.CarnelianUnit
 	case "comfy":
 		return c.ComfyUnit
 	case "imaging":
@@ -84,7 +90,7 @@ func (c Card) Units(engine string) []string {
 }
 
 func (c Card) allUnits() []string {
-	return []string{c.LlamaUnit, c.StrataUnit, c.ComfyUnit, c.VisionUnit}
+	return []string{c.LlamaUnit, c.StrataUnit, c.CarnelianUnit, c.ComfyUnit, c.VisionUnit}
 }
 
 func (c Card) Station() string { return "gpu-" + c.ID }
@@ -174,6 +180,16 @@ func checkApply(cfg Config, c Card, p Profile, port int, snap Snapshot, catalog 
 		if (oc.Applied.Port == port || oc.Port == port) && oc.Phase != PhaseStopped {
 			return fmt.Errorf("port %d is gpu-%s's", port, o.ID)
 		}
+		// Two different engines each keep their own experts in RAM, and there is no swap (two Strata cards share
+		// one copy; the check below covers them).
+		if other := oc.Applied.Profile; other != nil && other.Engine == oc.Engine && unitUpPhase(oc.Phase) &&
+			!(p.Engine == "strata" && oc.Engine == "strata") {
+			mine, theirs := profileRAM(p, cfg, catalog), profileRAM(*other, cfg, catalog)
+			if mine > 0 && theirs > 0 && mine+theirs > cfg.RAMLimitGB {
+				return fmt.Errorf("%s needs ~%d GB of RAM and gpu-%s's %s holds ~%d: together over the %d GB limit - stop that one first",
+					p.Name, mine, o.ID, other.Name, theirs, cfg.RAMLimitGB)
+			}
+		}
 		if p.Engine == "strata" && oc.Engine == "strata" && oc.Phase != PhaseStopped && oc.Phase != PhaseFailed {
 			if oc.Applied.Profile != nil && oc.Applied.Profile.Strata != nil && oc.Applied.Profile.Strata.Model != p.Strata.Model {
 				return fmt.Errorf("gpu-%s runs Strata with %s: two Strata models don't fit in RAM - use the same one", o.ID, oc.Applied.Profile.Strata.Model)
@@ -204,6 +220,9 @@ func checkApply(cfg Config, c Card, p Profile, port int, snap Snapshot, catalog 
 	return nil
 }
 
+// unitUpPhase: the card's engine is running or on its way, so it holds its RAM.
+func unitUpPhase(p Phase) bool { return p != PhaseStopped && p != PhaseFailed }
+
 // writeCard puts a profile's files in the card's directory. The unit reads them when it starts.
 func writeCard(cfg Config, c Card, p Profile, port int) error {
 	d := cfg.cardDir(c)
@@ -222,6 +241,9 @@ func writeCard(cfg Config, c Card, p Profile, port int) error {
 		files["mmproj"] = p.Llama.Mmproj
 	case "strata":
 		files["strata.env"] = strataEnv(p.Strata)
+	case "carnelian":
+		cj, _ := json.MarshalIndent(p.Carnelian, "", "  ")
+		files["carnelian.json"] = string(cj) + "\n"
 	case "comfy", "imaging":
 		// comfy.json: what 'nixllm img gen' builds its workflow from; comfy.args: the unit's extra flags
 		cj, _ := json.MarshalIndent(p.Comfy, "", "  ")

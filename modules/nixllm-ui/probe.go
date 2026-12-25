@@ -51,20 +51,21 @@ type GPU struct {
 }
 
 type CardSnap struct {
-	Applied Applied
-	Llama   UnitState
-	Strata  UnitState
-	Comfy   UnitState
-	Vision  UnitState // the VLM beside ComfyUI ("imaging")
-	Legacy  string    // a CLI-mode unit running on the card instead of the UI's ("" if none)
-	Mode    string    // its mode, e.g. "nixllm split"
-	Port    int       // the port the card serves on now (the legacy unit's, else the applied one)
-	Engine  string    // the engine whose unit is up, or the applied one when both are down
-	Phase   Phase
-	Since   time.Time
-	Detail  string  // loading progress / failure reason
-	TPS     float64 // < 0: unknown
-	GPU     GPU
+	Applied   Applied
+	Llama     UnitState
+	Strata    UnitState
+	Carnelian UnitState
+	Comfy     UnitState
+	Vision    UnitState // the VLM beside ComfyUI ("imaging")
+	Legacy    string    // a CLI-mode unit running on the card instead of the UI's ("" if none)
+	Mode      string    // its mode, e.g. "nixllm split"
+	Port      int       // the port the card serves on now (the legacy unit's, else the applied one)
+	Engine    string    // the engine whose unit is up, or the applied one when both are down
+	Phase     Phase
+	Since     time.Time
+	Detail    string  // loading progress / failure reason
+	TPS       float64 // < 0: unknown
+	GPU       GPU
 }
 
 type Snapshot struct {
@@ -105,6 +106,7 @@ func probe(cfg Config) Snapshot {
 		cs := &s.Cards[i]
 		cs.Applied = loadApplied(cfg, c)
 		cs.Port = cs.Applied.Port
+		cs.Carnelian = us[c.CarnelianUnit]
 		cs.Llama, cs.Strata, cs.Comfy, cs.Vision = us[c.LlamaUnit], us[c.StrataUnit], us[c.ComfyUnit], us[c.VisionUnit]
 		if c.Index < len(gpus) {
 			cs.GPU = gpus[c.Index]
@@ -146,6 +148,9 @@ func classify(cfg Config, c Card, cs *CardSnap, us map[string]UnitState) {
 		}
 	case unitUp(cs.Llama):
 		cs.Engine, u, unit = "llama", cs.Llama, c.LlamaUnit
+	case unitUp(cs.Carnelian):
+		cs.Engine, u, unit = "carnelian", cs.Carnelian, c.CarnelianUnit
+		engineLog = filepath.Join(cfg.CarnelianState, "card-"+c.ID+".log")
 	case unitUp(cs.Comfy):
 		cs.Engine, u, unit = "comfy", cs.Comfy, c.ComfyUnit
 	case unitUp(cs.Strata):
@@ -163,6 +168,10 @@ func classify(cfg Config, c Card, cs *CardSnap, us map[string]UnitState) {
 		cs.Engine, unit = "llama", c.LlamaUnit
 		if cs.Applied.Profile != nil && cs.Applied.Profile.Engine == "strata" {
 			cs.Engine, unit = "strata", c.StrataUnit
+		}
+		if cs.Applied.Profile != nil && cs.Applied.Profile.Engine == "carnelian" {
+			cs.Engine, unit = "carnelian", c.CarnelianUnit
+			engineLog = filepath.Join(cfg.CarnelianState, "card-"+c.ID+".log")
 		}
 		if cs.Applied.Profile != nil && cs.Applied.Profile.Engine == "comfy" {
 			cs.Engine, unit = "comfy", c.ComfyUnit
@@ -212,7 +221,7 @@ func classify(cfg Config, c Card, cs *CardSnap, us map[string]UnitState) {
 			cs.Detail = "VLM ready; ComfyUI starting on 127.0.0.1:" + strconv.Itoa(cs.ComfyPort())
 			return
 		}
-	case "strata":
+	case "strata", "carnelian": // Carnelian is a Strata fork: the same server
 		loaded, has := body["loaded"].(bool)
 		ready = code == 200 && body["status"] == "ok" && (!has || loaded)
 	}
@@ -309,7 +318,7 @@ func health(port int) (int, map[string]any) {
 // llama unit's journal. With failed, the last lines that look like an error, for the reason.
 func lastLog(cfg Config, unit, engine, engineLog string, failed bool) string {
 	var lines []string
-	if engine == "strata" {
+	if engine == "strata" || engine == "carnelian" {
 		lines = tailFile(engineLog, 40)
 		if failed || len(lines) == 0 {
 			lines = append(lines, journal(cfg, unit, 40)...)
@@ -320,7 +329,7 @@ func lastLog(cfg Config, unit, engine, engineLog string, failed bool) string {
 	if failed {
 		for i := len(lines) - 1; i >= 0; i-- {
 			l := strings.ToLower(lines[i])
-			if strings.Contains(l, "error") || strings.Contains(l, "fail") || strings.Contains(l, "nixllm:") || strings.Contains(l, "nixstrata") {
+			if strings.Contains(l, "error") || strings.Contains(l, "fail") || strings.Contains(l, "nixllm:") || strings.Contains(l, "nixstrata") || strings.Contains(l, "nixcarnelian") {
 				return strings.TrimSpace(lines[i])
 			}
 		}

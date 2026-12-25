@@ -20,6 +20,21 @@ let
 		npmDepsHash = "sha256-ogXf1Ay3TnCLbkMcXVHdZhxL3PzJdlMT+RyXpcy/Qrw=";
 	});
 
+	# backend = "vulkan-next": a newer build for models v1.1.1 can't load, so the profiles that work on the
+	# release keep it. b13713 (2026-12-25) has NemoChonk (#35028) and its built-in MTP (#35052); no release does
+	# yet. Drop it once llamaCppVulkan is on one that does. No tests: this is a commit off master, not a release.
+	llamaCppVulkanNext = llamaCppVulkan.overrideAttrs (old: {
+		version = "1.2.0-b13713";
+		src = pkgs.fetchFromGitHub {
+			owner = "ggml-org";
+			repo  = "llama.cpp";
+			rev   = "db5c03862e5d07b5e29f439287cf682f4a926af2";
+			hash  = "sha256-E6JxMpFr/d1xPgl9St7Ap4DAv2C5q72Zm5oQ4FkCHmg=";
+		};
+		npmDepsHash = "sha256-DTRhawes52okfj8z8F5fhrU7KeAOUoxyAcb1xaaRyiw=";
+		doCheck = false;
+	});
+
 	stateDir     = "/var/lib/nixllm";
 	modelsDir    = "${stateDir}/models";
 	configF      = "${stateDir}/config";
@@ -253,7 +268,7 @@ let
 		# the reverse of HIP's), so find the Vulkan device on the same PCI bus.
 		case "$NIXLLM_BACKEND" in
 			rocm)   DEVICE_ARGS="--device ROCm${toString gpuIndex} --split-mode none" ;;
-			vulkan)
+			vulkan|vulkan-next)
 				export PATH="${lib.makeBinPath (with pkgs; [ coreutils gawk gnugrep vulkan-tools ])}:$PATH"
 				VK_INDEX=""
 				hip=0
@@ -342,6 +357,7 @@ let
 		case "$NIXLLM_BACKEND" in
 			rocm)   SERVER="${llamaCppRocm}/bin/llama-server" ;;
 			vulkan) SERVER="${llamaCppVulkan}/bin/llama-server" ;;
+			vulkan-next) SERVER="${llamaCppVulkanNext}/bin/llama-server" ;;
 			*)      echo "nixllm: unknown backend: $NIXLLM_BACKEND" >&2; exit 1 ;;
 		esac
 
@@ -407,7 +423,8 @@ let
 	};
 
 	# ---- nixllm ui: per-card profiles (modules/nixllm-ui, modules/nixllm-profiles.nix)
-	# Each card runs one engine at a time: nixcard-llama-<id> (below) or nixstrata-<id> (nixstrata.nix,
+	# Each card runs one engine at a time: nixcard-llama-<id> (below), nixcard-carnelian-<id> (carnelian.nix) or
+	# nixstrata-<id> (nixstrata.nix,
 	# which reads the same card dir while cards/<id>/active exists). A card's files - profile.json, port,
 	# config, model, mmproj, strata.env - are written by the UI; the units read them at start, so the
 	# engines run on without it. The port is any in uiPortMin..uiPortMax (opened in the firewall).
@@ -438,7 +455,7 @@ let
 			"nixllm.service" "nixllm-single-a.service" "nixllm-single-b.service"
 			"nixllm-double-a.service" "nixllm-double-b.service"
 			"nixllm-split-a.service" "nixllm-split-b.service"
-			"nixstrata.service" "nixstrata-${n}.service" "comfyui.service"
+			"nixstrata.service" "nixstrata-${n}.service" "nixcard-carnelian-${n}.service" "comfyui.service"
 		] ++ (if vision then [ "nixcard-llama-${n}.service" ]
 			else [ "nixcard-comfy-${n}.service" "nixcard-vision-${n}.service" ]);
 	in {
