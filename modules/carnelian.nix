@@ -54,6 +54,34 @@ let
 				}
 			];
 		};
+		# The same uncensored v3 in ISTA-DASLab's 3.5-bit mix, the quant Carnelian is tuned for. The second file is
+		# the n-gram table, byte-identical to the IQ4_XS one's, so that copy is used: 16.6 GB to download, plus
+		# ~16 GB for the trunk.
+		"qwen4-heretic-v3-iq3s" = {
+			about = "Qwen4-35B-A3B Uncensored Heretic v3 (OS-Software GSQ-RCO IQ3_S), smaller and faster";
+			family = "qwen4";
+			dir = modelsRoot;
+			# upstream runs 256K in VRAM with this one, ~5 GiB to spare
+			maxCtx = 262144;
+			ramGB = 20;
+			files = let
+				repo = "OS-Software/Qwen4-35B-A3B-Uncensored-Heretic-v3-GGUF";
+				rev = "a31d2884817f3a887bf3df014d9ac4106a287b18";
+			in [
+				rec {
+					inherit repo rev; path = name;
+					name = "Qwen4-35B-A3B-Uncensored-Heretic-v3-GSQ-RCO-IQ3_S-00001-of-00002.gguf";
+					size = 16613949728;
+					sha256 = "4cceb1c7df15d71fb6246a1f0330aad2e2bb323bdae1d5989252f045db42c116";
+				}
+				rec {
+					inherit repo rev; path = name;
+					name = "Qwen4-35B-A3B-Uncensored-Heretic-v3-UD-IQ4_XS-00002-of-00002.gguf";
+					size = 11520258240;
+					sha256 = "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4";
+				}
+			];
+		};
 		# MXFP4_MOE keeps Mistral's own 4-bit experts byte for byte. They sit in RAM (~52 GiB), the busiest ones on
 		# the card. tekken.json is the tokenizer: this engine's server does not read the GGUF's.
 		"nemochonk-heretic" = {

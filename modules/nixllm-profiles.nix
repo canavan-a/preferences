@@ -304,6 +304,15 @@ in
 		carnelian = { model = "qwen4-heretic-v3"; ctx = 131072; effort = "high"; apiKey = "off"; };
 	};
 
+	# The same model in a smaller quant (3.5 bits), the one Carnelian is tuned for: faster, a bit less precise,
+	# and 256K fits. Reported on a 7900 XTX for the original model: ~290-310 tok/s on upstream's fixed prompts,
+	# ~208 from another user.
+	"qwen4-heretic-v3-iq3s-carnelian" = {
+		description = "Qwen4-35B-A3B Uncensored Heretic v3 (GSQ-RCO IQ3_S, smaller) on Carnelian, MTP on, 256K context, no API key";
+		engine = "carnelian";
+		carnelian = { model = "qwen4-heretic-v3-iq3s"; ctx = 262144; effort = "high"; apiKey = "off"; };
+	};
+
 	# Its experts take ~52 GiB of RAM, so not beside Strata (the UI refuses).
 	# EXPERIMENTAL: upstream has published no 7900 XTX figures for GGUFs of this model; its fast path is for
 	# Strata's own .strata packs, which have no widely used uncensored version yet.

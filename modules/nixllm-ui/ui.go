@@ -887,7 +887,7 @@ func (m model) viewProfiles() string {
 		if modelStatus(p, m.cfg, m.catalog) != "" {
 			tags += " (model missing)"
 		}
-		line := fmt.Sprintf("%-28s %s  %-9s %s", p.Name, eng, commas(p.Ctx()), p.ModelLabel())
+		line := fmt.Sprintf("%-32s %s  %-9s %s", p.Name, eng, commas(p.Ctx()), p.ModelLabel())
 		b.WriteString(" " + cur + st.Render(truncate(line, m.w-30)) + sDim.Render(tags) + "\n")
 	}
 	if m.cursor < len(m.profiles) {

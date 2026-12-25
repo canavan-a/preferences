@@ -97,7 +97,7 @@ case "$cmd" in
 	list)
 		while IFS=$'\t' read -r k about ready; do
 			if [ -e "$ready" ]; then s=ready; else s="not ready"; fi
-			printf '%-20s %-10s %s\n' "$k" "$s" "$about"
+			printf '%-22s %-10s %s\n' "$k" "$s" "$about"
 		done < <(jq -r 'to_entries[] | [.key, .value.about, .value.ready] | @tsv' "$CATALOG")
 		;;
 	pull|repack)
