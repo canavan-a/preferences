@@ -13,8 +13,10 @@
 let
 	version = "2026.12.8";
 
+	# Our fork, so the source stays available if upstream goes away. Don't move rev without reading the diff first:
+	# syncing the fork alone changes nothing here.
 	src = fetchFromGitHub {
-		owner = "android-imdad";
+		owner = "canavan-a";
 		repo = "Carnelian";
 		rev = "cce8420b6f6ab870015f2dd0eb2ef209a9657900";   # tag v2026.12.8
 		hash = "sha256-V04SYt88NuUTM2QijPc6DDoOQ5vh4ACog2B7SGMdo/I=";
