@@ -6,6 +6,8 @@
 #                      finds the rest beside it). The other llama fields are the NIXLLM_* settings of
 #                      wrx80-local-ai.nix's launch script.
 #   engine = "strata": strata.model is a key of nixstrata.nix's catalog.
+#   engine = "carnelian": carnelian.model is a key of carnelian.nix's catalog (a Strata fork tuned for the
+#                      RX 7900 XTX, ROCm). 'd' downloads the model and converts it (nixcarnelian pull).
 #   engine = "comfy":  ComfyUI on one card for image generation (comfy.* = model files + sampler settings;
 #                      see imagegen.nix). comfy.files lists what to fetch and into which models/ folder.
 #   engine = "imaging": image gen + image recognition on ONE card: a llama.cpp VLM (llama.*, with
@@ -261,6 +263,54 @@ in
 				"Qwen4-35B-A3B-Uncensored-Heretic-v3-UD-IQ4_XS-00002-of-00002.gguf"
 			];
 		};
+	};
+
+	# NemoChonk Nano 95B-A7B (Mistral, 2026-12-17), uncensored by synthetic0x with Heretic. MXFP4_MOE keeps
+	# Mistral's own 4-bit experts. backend "vulkan-next": the released llama.cpp can't load it. 55 GB, so blocks
+	# 0-31 keep their experts in RAM (--n-cpu-moe 32); the rest is ~16 GB on the card plus context (estimate:
+	# lower the 32 if the VRAM bar has room). The same files serve nemochonk-heretic-carnelian.
+	"nemochonk-heretic" = {
+		description = "NemoChonk Nano 95B-A7B Heretic (synthetic0x MXFP4), experts in RAM, MTP on, 64K context";
+		engine = "llama";
+		llama = {
+			model = "${modelsDir}/NemoChonk-Nano-95B-A7B-Heretic-MXFP4_MOE-00001-of-00002.gguf";
+			backend = "vulkan-next";
+			ctx = 65536;
+			ngl = 999;
+			flashAttn = "on";
+			parallel = 1;
+			reasoning = "full";
+			sampleArgs = "--temp 1.0 --top-p 1.0 --min-p 0.005";
+			extraArgs = "--n-cpu-moe 32 --spec-type draft-mtp --spec-draft-n-max 2";
+			ramGB = 45;
+		};
+		download = {
+			repo = "synthetic0x/NemoChonk-Nano-95B-A7B-Heretic-GGUF";
+			files = [
+				"MXFP4_MOE/NemoChonk-Nano-95B-A7B-Heretic-MXFP4_MOE-00001-of-00002.gguf"
+				"MXFP4_MOE/NemoChonk-Nano-95B-A7B-Heretic-MXFP4_MOE-00002-of-00002.gguf"
+			];
+		};
+	};
+
+	# ---- Carnelian (engine = "carnelian", modules/carnelian.nix): an RX 7900 XTX engine. ----------------
+	# <name>-carnelian is the Carnelian version of the llama.cpp profile <name>: same model files, pick either.
+	# The same Qwen4 files as qwen4-heretic-v3, drafting with their own MTP layer. Upstream measured ~205-215
+	# tok/s in chat with this quant on a 7900 XTX (its ~300 headline is another, smaller quant). 128K is
+	# upstream's limit for it on 24 GB; keep qwen4-heretic-v3 for 192K.
+	"qwen4-heretic-v3-carnelian" = {
+		description = "Qwen4-35B-A3B Uncensored Heretic v3 (UD-IQ4_XS) on Carnelian, MTP on, 128K context, no API key";
+		engine = "carnelian";
+		carnelian = { model = "qwen4-heretic-v3"; ctx = 131072; effort = "high"; apiKey = "off"; };
+	};
+
+	# Its experts take ~52 GiB of RAM, so not beside Strata (the UI refuses).
+	# EXPERIMENTAL: upstream has published no 7900 XTX figures for GGUFs of this model; its fast path is for
+	# Strata's own .strata packs, which have no widely used uncensored version yet.
+	"nemochonk-heretic-carnelian" = {
+		description = "NemoChonk Nano 95B-A7B Heretic (MXFP4) on Carnelian, experts in RAM, MTP on, 128K context (experimental)";
+		engine = "carnelian";
+		carnelian = { model = "nemochonk-heretic"; ctx = 131072; effort = "high"; };
 	};
 
 	# ---- Image generation (engine = "comfy"): ComfyUI on one card, 127.0.0.1 only. ---------------------

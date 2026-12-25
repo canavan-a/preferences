@@ -141,6 +141,7 @@
 				./hardware-configuration-wrx.nix
 				./modules/wrx80-local-ai.nix
 				./modules/nixstrata.nix
+				./modules/carnelian.nix
 				comfyui-nix.nixosModules.default
 				./modules/imagegen.nix
 				# Super Matrix relay. It dials out to the server, so it needs no

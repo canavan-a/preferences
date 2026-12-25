@@ -359,7 +359,7 @@ func (m *model) startEdit(p Profile) {
 		f = append(f,
 			mk("ctx", "context", strconv.Itoa(l.Ctx)),
 			mk("reasoning", "reasoning (off|low|full|N)", l.Reasoning),
-			mk("backend", "backend (vulkan|rocm)", l.Backend),
+			mk("backend", "backend (vulkan|vulkan-next|rocm)", l.Backend),
 			mk("flash", "flash attn (on|off|auto)", l.FlashAttn),
 			mk("sample", "sampling args", l.SampleArgs),
 			mk("extra", "extra args", l.ExtraArgs),
@@ -380,6 +380,12 @@ func (m *model) startEdit(p Profile) {
 			mk("ctx", "context", strconv.Itoa(s.Ctx)),
 			mk("effort", "effort (none|low|medium|high)", s.Effort),
 			mk("monitor", "api monitor (on|off)", map[bool]string{true: "on", false: "off"}[s.APIMonitor]),
+		)
+	case "carnelian":
+		s := p.Carnelian
+		f = append(f,
+			mk("ctx", "context", strconv.Itoa(s.Ctx)),
+			mk("effort", "effort (none|low|high|max)", s.Effort),
 		)
 	case "comfy":
 		c := p.Comfy
@@ -453,6 +459,10 @@ func (m model) editedProfile() (Profile, error) {
 		s := *p.Strata
 		p.Strata = &s
 	}
+	if p.Carnelian != nil {
+		s := *p.Carnelian
+		p.Carnelian = &s
+	}
 	if p.Comfy != nil {
 		c := *p.Comfy
 		p.Comfy = &c
@@ -472,14 +482,16 @@ func (m model) editedProfile() (Profile, error) {
 			}
 			if p.Llama != nil {
 				p.Llama.Ctx = n
+			} else if p.Carnelian != nil {
+				p.Carnelian.Ctx = n
 			} else {
 				p.Strata.Ctx = n
 			}
 		case "reasoning":
 			p.Llama.Reasoning = v
 		case "backend":
-			if v != "vulkan" && v != "rocm" {
-				return p, fmt.Errorf("backend must be vulkan or rocm")
+			if v != "vulkan" && v != "vulkan-next" && v != "rocm" {
+				return p, fmt.Errorf("backend must be vulkan, vulkan-next or rocm")
 			}
 			p.Llama.Backend = v
 		case "flash":
@@ -519,7 +531,11 @@ func (m model) editedProfile() (Profile, error) {
 			}
 			p.Comfy.Cfg = x
 		case "effort":
-			p.Strata.Effort = v
+			if p.Carnelian != nil {
+				p.Carnelian.Effort = v
+			} else {
+				p.Strata.Effort = v
+			}
 		case "monitor":
 			p.Strata.APIMonitor = v == "on"
 		}
@@ -541,6 +557,11 @@ func (m *model) loadLogs() {
 	lines := journal(m.cfg, unit, 300)
 	if eng == "strata" {
 		f := filepath.Join(m.cfg.StrataState, "strata-"+c.ID+".log")
+		lines = append(append(lines, "", "──── engine log: "+f), tailFile(f, 200)...)
+		m.logTitle += " + engine log"
+	}
+	if eng == "carnelian" {
+		f := filepath.Join(m.cfg.CarnelianState, "card-"+c.ID+".log")
 		lines = append(append(lines, "", "──── engine log: "+f), tailFile(f, 200)...)
 		m.logTitle += " + engine log"
 	}
@@ -720,6 +741,9 @@ func (m model) viewCard(i, width int) string {
 		if show.Engine == "strata" {
 			eng = "Strata"
 		}
+		if show.Engine == "carnelian" {
+			eng = "Carnelian (ROCm)"
+		}
 		if show.Engine == "comfy" {
 			eng = "ComfyUI (127.0.0.1 only; 'nixllm img gen')"
 		}
@@ -767,6 +791,9 @@ func (m model) viewCard(i, width int) string {
 		e := "llama.cpp"
 		if cs.Engine == "strata" {
 			e = "Strata"
+		}
+		if cs.Engine == "carnelian" {
+			e = "Carnelian"
 		}
 		if cs.Engine == "comfy" {
 			e = "ComfyUI"
@@ -840,15 +867,18 @@ func (m model) viewProfiles() string {
 			cur = sAccent.Render("▶ ")
 			st = st.Bold(true)
 		}
-		eng := "llama "
+		eng := "llama.cpp"
 		if p.Engine == "strata" {
-			eng = "strata"
+			eng = "strata   "
+		}
+		if p.Engine == "carnelian" {
+			eng = "carnelian"
 		}
 		if p.Engine == "comfy" {
-			eng = "comfy "
+			eng = "comfy    "
 		}
 		if p.Engine == "imaging" {
-			eng = "image "
+			eng = "imaging  "
 		}
 		tags := ""
 		if p.Local {
@@ -857,7 +887,7 @@ func (m model) viewProfiles() string {
 		if modelStatus(p, m.cfg, m.catalog) != "" {
 			tags += " (model missing)"
 		}
-		line := fmt.Sprintf("%-26s %s  %-9s %s", p.Name, eng, commas(p.Ctx()), p.ModelLabel())
+		line := fmt.Sprintf("%-28s %s  %-9s %s", p.Name, eng, commas(p.Ctx()), p.ModelLabel())
 		b.WriteString(" " + cur + st.Render(truncate(line, m.w-30)) + sDim.Render(tags) + "\n")
 	}
 	if m.cursor < len(m.profiles) {
