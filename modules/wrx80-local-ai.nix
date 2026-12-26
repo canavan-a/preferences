@@ -20,6 +20,22 @@ let
 		npmDepsHash = "sha256-ogXf1Ay3TnCLbkMcXVHdZhxL3PzJdlMT+RyXpcy/Qrw=";
 	});
 
+	# b13713 compiles Shaderc into its Vulkan backend and downloads it during the build, which the Nix sandbox
+	# blocks. The same sources, from its ggml/src/ggml-vulkan/cmake/shaderc/sources.json (update them together).
+	llamaNextShaderc = let
+		gh = repo: rev: sha256: pkgs.fetchurl {
+			name = "${baseNameOf repo}-${rev}.tar.gz";
+			url = "https://codeload.github.com/${repo}/tar.gz/${rev}";
+			inherit sha256;
+		};
+	in pkgs.runCommand "llama-shaderc-source" { } ''
+		unpack() { mkdir -p "$2" && tar -xzf "$1" --strip-components=1 -C "$2"; }
+		unpack ${gh "google/shaderc" "b64fd42c4a2a9d501c47aca5d3571f7673a5e9cc" "b0f73c2f50df5f24e78fae6d04f1e95131c65ea3ea13fd8998a317a5d632a51f"} $out
+		unpack ${gh "KhronosGroup/glslang" "e1b562a8bed273a02f30b59b66a5d499793cede5" "907174a24713c6202c146f164bf81783f1fbc79c8cb821a30f18f159eb980312"} $out/third_party/glslang
+		unpack ${gh "KhronosGroup/SPIRV-Tools" "ef96ed763b43b59b33b31b362f09a02b729fa1c9" "82c62146083fd558735a3171cf97cfc47903ca7d368482e87f94bd44883c0f00"} $out/third_party/spirv-tools
+		unpack ${gh "KhronosGroup/SPIRV-Headers" "04fd3caa1e8267e4d95c806cad901181728e1006" "392f4801409aad9c4f1b77745f179952fd6264e4c8bd0fc1bc45dfa6807bf6d0"} $out/third_party/spirv-headers
+	'';
+
 	# backend = "vulkan-next": a newer build for models v1.1.1 can't load, so the profiles that work on the
 	# release keep it. b13713 (2026-12-25) has NemoChonk (#35028) and its built-in MTP (#35052); no release does
 	# yet. Drop it once llamaCppVulkan is on one that does. No tests: this is a commit off master, not a release.
@@ -32,6 +48,8 @@ let
 			hash  = "sha256-E6JxMpFr/d1xPgl9St7Ap4DAv2C5q72Zm5oQ4FkCHmg=";
 		};
 		npmDepsHash = "sha256-DTRhawes52okfj8z8F5fhrU7KeAOUoxyAcb1xaaRyiw=";
+		nativeBuildInputs = old.nativeBuildInputs ++ [ pkgs.python3 ];   # for Shaderc
+		cmakeFlags = old.cmakeFlags ++ [ "-DGGML_VULKAN_SHADERC_SOURCE_DIR=${llamaNextShaderc}" ];
 		doCheck = false;
 	});
 

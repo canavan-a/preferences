@@ -68,7 +68,12 @@ let
 	engineNemochonk = stdenv.mkDerivation (common // {
 		pname = "carnelian-engine-nemochonk";
 		cmakeDir = "../engine/src/nemochonk/hip";
-		cmakeFlags = hipFlags ++ [ (lib.cmakeFeature "NC_HIP_ARCH" archs) ];
+		# ROCm's clang for the plain C++ files too: nc_main.cpp includes hip_bf16.h, whose clang builtins GCC lacks.
+		cmakeFlags = hipFlags ++ [
+			(lib.cmakeFeature "CMAKE_C_COMPILER" "${rocmPackages.clr.hipClangPath}/clang")
+			(lib.cmakeFeature "CMAKE_CXX_COMPILER" "${rocmPackages.clr.hipClangPath}/clang++")
+			(lib.cmakeFeature "NC_HIP_ARCH" archs)
+		];
 		ninjaFlags = [ "strata-nemochonk-pr" ];
 		installPhase = ''
 			runHook preInstall
