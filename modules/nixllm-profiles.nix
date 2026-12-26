@@ -178,6 +178,32 @@ in
 		};
 	};
 
+	# The strong image reader, alone on a card (gpu-a; no room for ComfyUI beside it): the qwen3.8-27b model
+	# with its vision projector. 17.4 GB + 0.9 GB mmproj, 32K context. Thinking is off, as for the 8B.
+	# --image-min-tokens 2048 scales small images up to ~2 MP (one token = 32x32 px), which helps small text
+	# and detail; lower it if decoding is too slow. No API key, like qwen3-vl-8b: super-badger sends none.
+	"qwen3.8-27b-vision" = {
+		description = "Qwen3.8 27B abliterated (Huihui UD-Q4_K_XL) + mmproj BF16 (vision), 32K context, no API key";
+		engine = "llama";
+		llama = {
+			model  = "${modelsDir}/Huihui-Qwen3.8-27B-abliterated-UD-Q4_K_XL.gguf";
+			mmproj = "${modelsDir}/mmproj-model-bf16.gguf";
+			backend = "vulkan";
+			ctx = 32768;
+			ngl = 999;
+			flashAttn = "on";
+			parallel = 1;
+			reasoning = "off";
+			sampleArgs = "--temp 0.7 --top-p 0.8 --top-k 20 --min-p 0 --presence-penalty 1.5";
+			extraArgs = "--cache-type-k q8_0 --cache-type-v q8_0 --image-min-tokens 2048";
+			apiKey = "off";
+		};
+		download = {
+			repo = "huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF";
+			files = [ "Huihui-Qwen3.8-27B-abliterated-UD-Q4_K_XL.gguf" "mmproj-model-bf16.gguf" ];
+		};
+	};
+
 	# What runs on the llama.cpp card of 'nixllm split' today (/var/lib/nixllm/config, 2026-12-08).
 	"qwen3.8-27b" = {
 		description = "Qwen3.8 27B dense, abliterated (Huihui UD-Q4_K_XL), 220K context";
