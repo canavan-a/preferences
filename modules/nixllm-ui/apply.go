@@ -88,6 +88,13 @@ func runApply(cfg Config, specs []string, wait time.Duration) error {
 	if len(jobs) == 2 && jobs[0].port == jobs[1].port {
 		return fmt.Errorf("both cards on port %d", jobs[0].port)
 	}
+	if len(jobs) == 2 && !(jobs[0].profile.Engine == "strata" && jobs[1].profile.Engine == "strata") {
+		x, y := profileRAM(jobs[0].profile, cfg, catalog), profileRAM(jobs[1].profile, cfg, catalog)
+		if x > 0 && y > 0 && x+y > cfg.RAMLimitGB {
+			return fmt.Errorf("%s (~%d GB) and %s (~%d GB) don't fit in RAM together (limit %d GB)",
+				jobs[0].profile.Name, x, jobs[1].profile.Name, y, cfg.RAMLimitGB)
+		}
+	}
 	for _, j := range jobs {
 		if err := applyCard(cfg, j.card, j.profile, j.port); err != nil {
 			return fmt.Errorf("gpu-%s <- %s: %w", j.card.ID, j.profile.Name, err)

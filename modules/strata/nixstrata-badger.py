@@ -29,11 +29,11 @@ port, state, share, engine_exe, station_map = (int(sys.argv[1]), sys.argv[2], sy
                                                sys.argv[5])
 # nixllm's API key ('nixllm apikey'), next to its station map, for a llama-server's /metrics (nixllm split)
 nixllm_apikey = os.path.join(os.path.dirname(station_map), "apikey")
-servers = {}                                   # port -> {"unit", "config"}
+servers = []                                   # {"port", "unit", "config"}; two units can share a port (one runs)
 for spec in sys.argv[6:]:
     sport, rest = spec.split("=", 1)
     unit, config = rest.split(":", 1)
-    servers[int(sport)] = {"unit": unit, "config": config}
+    servers.append({"port": int(sport), "unit": unit, "config": config})
 
 
 def mapped_stations():
@@ -73,14 +73,16 @@ def active(unit):
     return subprocess.run(["systemctl", "is-active", "--quiet", unit]).returncode == 0
 
 
-def strata_metrics(sport):
+def strata_metrics(sport, config):
     req = urllib.request.Request(f"http://127.0.0.1:{sport}/metrics")
     try:
-        with open(os.path.join(state, "apikey"), encoding="utf-8") as f:
-            key = f.read().strip()
+        with open(config, encoding="utf-8") as f:
+            key = json.load(f).get("api_key") or ""   # "none": how a Carnelian card says it has no key
+        if key == "none":
+            key = ""
         if key:
             req.add_header("Authorization", f"Bearer {key}")
-    except OSError:
+    except (OSError, ValueError):
         pass
     try:
         with urllib.request.urlopen(req, timeout=2) as r:
@@ -131,8 +133,15 @@ def meminfo():
 
 
 def engine_pss_gib(config):
-    """The memory of the engine this station's server started: the process running engine_exe whose parent's
+    """The memory of the engine this station's server started: the process running its engine (engine_exe, or the
+    "exe" its config names: a Carnelian card) whose parent's
     command line names this station's config. PSS, so a shared arena is split between the engines mapping it."""
+    exes = {engine_exe}
+    try:
+        with open(config, encoding="utf-8") as f:
+            exes.add(os.path.realpath(json.load(f)["exe"]))
+    except (OSError, ValueError, KeyError):
+        pass
     procs = {}
     for pid in os.listdir("/proc"):
         if not pid.isdigit():
@@ -150,7 +159,7 @@ def engine_pss_gib(config):
         if ppid not in servers:
             continue
         try:
-            if os.readlink(f"/proc/{pid}/exe") != engine_exe:
+            if os.readlink(f"/proc/{pid}/exe") not in exes:
                 continue
             with open(f"/proc/{pid}/smaps_rollup", encoding="utf-8") as f:
                 for line in f:
@@ -300,7 +309,7 @@ def down_stats(st, gpus, mem):
 
 
 def station_stats(st, server, gpus, mem):
-    m = strata_metrics(st["port"])
+    m = strata_metrics(st["port"], server["config"])
     live, eng, totals = (m or {}).get("live") or {}, (m or {}).get("engine") or {}, (m or {}).get("totals") or {}
     last = ((m or {}).get("requests") or [{}])[0]
     state_ = live.get("state")
@@ -343,10 +352,13 @@ def station_stats(st, server, gpus, mem):
 
 
 def live_servers():
-    """servers keyed by the port each one serves now: the "port" its config holds (nixllm ui can move a card's
+    """The running servers keyed by the port each one serves now: the "port" its config holds (nixllm ui can move a card's
     Strata off its default port; the config is rewritten at every start), else the one it was registered with."""
     out = {}
-    for p, sv in servers.items():
+    for sv in servers:
+        if not active(sv["unit"]):
+            continue
+        p = sv["port"]
         try:
             with open(sv["config"]) as f:
                 p = int(json.load(f).get("port", p))
@@ -359,10 +371,9 @@ def live_servers():
 def stats():
     gpus, mem = all_gpus(), meminfo()
     live = live_servers()
-    running = {p for p, sv in live.items() if active(sv["unit"])}
     out = {}
     for st in mapped_stations():
-        if st["port"] in running:
+        if st["port"] in live:
             out[st["name"]] = station_stats(st, live[st["port"]], gpus, mem)
         else:
             out[st["name"]] = down_stats(st, gpus, mem)

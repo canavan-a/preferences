@@ -80,7 +80,7 @@ let
 	# Every other server that wants this card's VRAM (and the standalone ComfyUI, which sees both).
 	# nixcard-vision-<n> is left out on purpose: it is the VLM that shares the card under 'imaging'.
 	mkCardConflicts = n: [
-		"nixcard-llama-${n}.service" "nixstrata-${n}.service" "comfyui.service"
+		"nixcard-llama-${n}.service" "nixcard-carnelian-${n}.service" "nixstrata-${n}.service" "comfyui.service"
 		"nixllm.service" "nixllm-single-a.service" "nixllm-single-b.service"
 		"nixllm-double-${n}.service" "nixllm-split-${n}.service" "nixstrata.service"
 	];
@@ -450,7 +450,7 @@ let
 
 			stop_card_engines() {
 				local n="$1" u
-				for u in "nixcard-llama-$n" "nixcard-vision-$n" "nixstrata-$n" "nixcard-comfy-$n"; do
+				for u in "nixcard-llama-$n" "nixcard-carnelian-$n" "nixcard-vision-$n" "nixstrata-$n" "nixcard-comfy-$n"; do
 					sudo "$SYSTEMCTL" stop "$u" || true
 				done
 			}
@@ -821,6 +821,7 @@ in
 			"nixcard-comfy-a.service" "nixcard-comfy-b.service"
 			"nixcard-llama-a.service" "nixcard-llama-b.service" "nixstrata-a.service" "nixstrata-b.service"
 			"nixcard-vision-a.service" "nixcard-vision-b.service"
+			"nixcard-carnelian-a.service" "nixcard-carnelian-b.service"
 			"nixllm.service" "nixllm-single-a.service" "nixllm-single-b.service"
 			"nixllm-double-a.service" "nixllm-double-b.service" "nixllm-split-a.service" "nixllm-split-b.service"
 			"nixstrata.service"
