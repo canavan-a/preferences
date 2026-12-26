@@ -883,11 +883,11 @@
         "nixpkgs": "nixpkgs_9"
       },
       "locked": {
-        "lastModified": 1798311052,
-        "narHash": "sha256-vlLK7mdljYG2hyoEfw3z6JdCzeVSh5TNCAXNAYtD3/I=",
+        "lastModified": 1798327203,
+        "narHash": "sha256-wWfrXTi3FnHMsUEhbUe/xizd7bjN6OqYG2WqtweWTCw=",
         "owner": "canavan-a",
         "repo": "sippy-cup",
-        "rev": "e8690907adfdb5719e0b22e606123c5e13532142",
+        "rev": "c1ba71f6be65b733f9b8905e5df14b82c946033b",
         "type": "github"
       },
       "original": {
