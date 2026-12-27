@@ -40,6 +40,19 @@ let
 	citriQwen4 = citri // { mmproj = "${modelsDir}/${qwen4Mmproj}"; };
 	citriQwen4Args = "--draft ${modelsDir}/${qwen4Drafter} --plain-model qwen3-vl-8b";
 
+	nemochonkDraft = "mtp-NemoChonk-Nano-95B-A7B-Preview-Q8_0.gguf";
+	nemochonkDraftDownload = { repo = "unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF"; files = [ nemochonkDraft ]; };
+	pyroclast = {
+		backend = "pyroclast";
+		ngl = 999;
+		flashAttn = "on";
+		parallel = 1;
+		reasoning = "full";
+		sampleArgs = "";
+		extraArgs = "--draft ${modelsDir}/${nemochonkDraft} --threads 12 --ram 60 --park 2 --reserve 0.75 --swaps 32";
+		apiKey = "off";
+	};
+
 	# Qwen's thinking-mode sampling, the same as Strata's default for Flash-Next.
 	qwenThinking = "--temp 1.0 --top-p 0.95 --top-k 20 --min-p 0 --presence-penalty 0";
 
@@ -336,6 +349,48 @@ in
 			files = [
 				"MXFP4_MOE/NemoChonk-Nano-95B-A7B-Heretic-MXFP4_MOE-00001-of-00002.gguf"
 				"MXFP4_MOE/NemoChonk-Nano-95B-A7B-Heretic-MXFP4_MOE-00002-of-00002.gguf"
+			];
+		};
+	};
+
+	# Pyroclast (backend "pyroclast"): NemoChonk Nano 95B = Mistral 5 Nano 95B, the busiest experts on the card, the rest
+	# in RAM. One request at a time, no API key. ngl, flashAttn, reasoning and sampleArgs do nothing here.
+	# The uncensored file is synthetic0x's IQ3_XXS: Pyroclast's author measured 190 tok/s with it on a 7900 XTX.
+	# --threads 12 is a guess for the 16-core 3955WX, with room for the other card's server.
+	"mistral5-nano-heretic-pyroclast" = {
+		description = "Mistral 5 Nano 95B (NemoChonk) Heretic, uncensored IQ3_XXS, on Pyroclast, images, 256K context, no API key";
+		engine = "llama";
+		llama = pyroclast // {
+			model  = "${modelsDir}/NemoChonk-Nano-95B-A7B-Heretic-IQ3_XXS.gguf";
+			mmproj = "${modelsDir}/mmproj-NemoChonk-Nano-95B-A7B-Heretic-BF16.gguf";
+			ctx = 262144;
+			ramGB = 40;
+		};
+		download = {
+			repo = "synthetic0x/NemoChonk-Nano-95B-A7B-Heretic-GGUF";
+			files = [
+				"NemoChonk-Nano-95B-A7B-Heretic-IQ3_XXS.gguf"
+				"mmproj-NemoChonk-Nano-95B-A7B-Heretic-BF16.gguf"
+			];
+			also = [ nemochonkDraftDownload ];
+		};
+	};
+
+	# Enigma LABZ's setup (201 tok/s on code, 139 on prose there): Unsloth's 4-bit file of the original model.
+	"mistral5-nano-pyroclast" = {
+		description = "Mistral 5 Nano 95B (NemoChonk) UD-Q4_K_XL on Pyroclast, Enigma's setup, not uncensored, 500K context, no API key";
+		engine = "llama";
+		llama = pyroclast // {
+			model = "${modelsDir}/NemoChonk-Nano-95B-A7B-Preview-UD-Q4_K_XL-00001-of-00002.gguf";
+			ctx = 500000;
+			ramGB = 50;
+		};
+		download = {
+			repo = "unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF";
+			files = [
+				"UD-Q4_K_XL/NemoChonk-Nano-95B-A7B-Preview-UD-Q4_K_XL-00001-of-00002.gguf"
+				"UD-Q4_K_XL/NemoChonk-Nano-95B-A7B-Preview-UD-Q4_K_XL-00002-of-00002.gguf"
+				nemochonkDraft
 			];
 		};
 	};

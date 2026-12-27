@@ -59,6 +59,8 @@ let
 	citriGlimmer = pkgs.callPackage ./citri/package.nix { family = "glimmer"; shadercSource = llamaNextShaderc; };
 	# backend = "enigma-rocm": llama.cpp with Enigma LABZ's Qwen3.8 27B patch.
 	llamaCppEnigma = pkgs.callPackage ./citri/llama-qwen38.nix { };
+	# backend = "pyroclast": NemoChonk Nano 95B (Mistral 5 Nano 95B), experts shared between card and RAM.
+	pyroclast = pkgs.callPackage ./pyroclast/package.nix { };
 
 	stateDir     = "/var/lib/nixllm";
 	modelsDir    = "${stateDir}/models";
@@ -343,12 +345,14 @@ let
 		fi
 
 		MMPROJ_ARGS=""
+		MP=""
 		if [ -s "${mmprojFile}" ]; then
 			MP="$(cat "${mmprojFile}")"
 			if [ -f "$MP" ]; then
 				MMPROJ_ARGS="--mmproj $MP"
 			else
 				echo "nixllm: mmproj set but missing, ignoring: $MP" >&2
+				MP=""
 			fi
 		fi
 
@@ -376,6 +380,20 @@ let
 			echo "nixllm: starting $NIXLLM_BACKEND server on $NIXLLM_HOST:$NIXLLM_PORT (model: $MODEL)"
 			# shellcheck disable=SC2086
 			exec "$CITRI" "$MODEL" $MMPROJ_ARGS $NIXLLM_EXTRA_ARGS
+		fi
+
+		# Pyroclast: its extra args are its own (--draft, --reserve, --threads, --ram, ...); sampling and reasoning
+		# effort come from the request. It numbers the cards as HIP does. It has no API keys.
+		if [ "$NIXLLM_BACKEND" = pyroclast ]; then
+			if [ "$NIXLLM_API_KEY" != off ] && [ -s "${apiKeyF}" ]; then
+				echo "nixllm: pyroclast can't check an API key - set the profile's apiKey to off to serve without one" >&2
+				exit 1
+			fi
+			echo "nixllm: starting pyroclast server on $NIXLLM_HOST:$NIXLLM_PORT (model: $MODEL)"
+			# shellcheck disable=SC2086
+			exec "${pyroclast}/bin/pyroclast" serve --model "$MODEL" --eyes "''${MP:-off}" \
+				--gpu ${toString (if gpuIndex != null then gpuIndex else 0)} --ctx "$NIXLLM_CTX" \
+				--bind "$NIXLLM_HOST" --port "$NIXLLM_PORT" $NIXLLM_EXTRA_ARGS
 		fi
 
 		APIKEY_ARGS=""

@@ -359,7 +359,7 @@ func (m *model) startEdit(p Profile) {
 		f = append(f,
 			mk("ctx", "context", strconv.Itoa(l.Ctx)),
 			mk("reasoning", "reasoning (off|low|full|N)", l.Reasoning),
-			mk("backend", "backend (vulkan|vulkan-next|rocm|citri|citri-glimmer|enigma-rocm)", l.Backend),
+			mk("backend", "backend (vulkan|vulkan-next|rocm|citri|citri-glimmer|enigma-rocm|pyroclast)", l.Backend),
 			mk("flash", "flash attn (on|off|auto)", l.FlashAttn),
 			mk("sample", "sampling args", l.SampleArgs),
 			mk("extra", "extra args", l.ExtraArgs),
@@ -491,9 +491,9 @@ func (m model) editedProfile() (Profile, error) {
 			p.Llama.Reasoning = v
 		case "backend":
 			switch v {
-			case "vulkan", "vulkan-next", "rocm", "citri", "citri-glimmer", "enigma-rocm":
+			case "vulkan", "vulkan-next", "rocm", "citri", "citri-glimmer", "enigma-rocm", "pyroclast":
 			default:
-				return p, fmt.Errorf("backend must be vulkan, vulkan-next, rocm, citri, citri-glimmer or enigma-rocm")
+				return p, fmt.Errorf("backend must be vulkan, vulkan-next, rocm, citri, citri-glimmer, enigma-rocm or pyroclast")
 			}
 			p.Llama.Backend = v
 		case "flash":
