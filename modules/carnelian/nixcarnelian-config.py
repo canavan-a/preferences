@@ -100,14 +100,18 @@ if m["family"] == "qwen4":
             "--mtp-draft-vocab", str(terminal / "data" / "draft_vocab_en.bin"),
         ],
     }
+    # The engine's gfx11 default STRATA_PF_F16=2 (half-precision expert kernels for reading prompts) makes the
+    # IQ3_S quant answer "the model's output became non-finite" on many prompts with ~8K+ new tokens. 0 = the int8
+    # kernels: no failures, same writing speed.
+    out["env"] = {"STRATA_PF_F16": "0"}
     # The prompt GEMM tuning table must match the hipBLASLt the engine links; the Qwen4 one is preferred.
     ver = hipblaslt_version()
     for name in (f"gfx1100-hipblaslt-{ver}-qwen4.txt", f"gfx1100-hipblaslt-{ver}.txt"):
         table = terminal / "tools" / "hip" / name
         if ver is not None and table.exists():
-            out["env"] = {"STRATA_HIPBLASLT_TUNING": str(table)}
+            out["env"]["STRATA_HIPBLASLT_TUNING"] = str(table)
             break
-    print(f"nixcarnelian: hipBLASLt {ver}, tuning table {out.get('env', {}).get('STRATA_HIPBLASLT_TUNING', 'none')}")
+    print(f"nixcarnelian: hipBLASLt {ver}, tuning table {out['env'].get('STRATA_HIPBLASLT_TUNING', 'none')}")
 elif m["family"] == "nemochonk":
     sys.path.insert(0, str(terminal))
     from strata_control import nemochonk_fit
