@@ -53,6 +53,13 @@ let
 		doCheck = false;
 	});
 
+	# backend = "citri" / "citri-glimmer": not llama.cpp but Citri with Enigma LABZ's patches, one engine per model
+	# (Qwen4-35B-A3B, Muse Glimmer 1.5 30B). See citri/package.nix.
+	citriQwen4   = pkgs.callPackage ./citri/package.nix { family = "qwen4"; };
+	citriGlimmer = pkgs.callPackage ./citri/package.nix { family = "glimmer"; shadercSource = llamaNextShaderc; };
+	# backend = "enigma-rocm": llama.cpp with Enigma LABZ's Qwen3.8 27B patch.
+	llamaCppEnigma = pkgs.callPackage ./citri/llama-qwen38.nix { };
+
 	stateDir     = "/var/lib/nixllm";
 	modelsDir    = "${stateDir}/models";
 	configF      = "${stateDir}/config";
@@ -285,8 +292,8 @@ let
 		# a card. Vulkan numbers the cards differently (on wrx: PCI bus order,
 		# the reverse of HIP's), so find the Vulkan device on the same PCI bus.
 		case "$NIXLLM_BACKEND" in
-			rocm)   DEVICE_ARGS="--device ROCm${toString gpuIndex} --split-mode none" ;;
-			vulkan|vulkan-next)
+			rocm|enigma-rocm) DEVICE_ARGS="--device ROCm${toString gpuIndex} --split-mode none" ;;
+			vulkan|vulkan-next|citri|citri-glimmer)
 				export PATH="${lib.makeBinPath (with pkgs; [ coreutils gawk gnugrep vulkan-tools ])}:$PATH"
 				VK_INDEX=""
 				hip=0
@@ -320,7 +327,7 @@ let
 		# HIP_VISIBLE_DEVICES only: setting ROCR_VISIBLE_DEVICES to the same list as well applies the
 		# order twice (ROCr reorders to 1,0, HIP renumbers those 0,1, then picks 1,0 of them again),
 		# so a swap cancelled itself out.
-		if [ -n "$NIXLLM_GPU_ORDER" ] && [ "$NIXLLM_BACKEND" = "rocm" ]; then
+		if [ -n "$NIXLLM_GPU_ORDER" ] && { [ "$NIXLLM_BACKEND" = "rocm" ] || [ "$NIXLLM_BACKEND" = "enigma-rocm" ]; }; then
 			export HIP_VISIBLE_DEVICES="$NIXLLM_GPU_ORDER"
 		fi
 		''}
@@ -333,6 +340,30 @@ let
 		if [ ! -f "$MODEL" ]; then
 			echo "nixllm: active model does not exist: $MODEL" >&2
 			exit 1
+		fi
+
+		# Citri: its extra args are --draft, --ngram-table and --cache-mib; sampling comes from its own defaults and
+		# the request.
+		CITRI=""
+		case "$NIXLLM_BACKEND" in
+			citri)         CITRI="${citriQwen4}/bin/citri-server" ;;
+			citri-glimmer) CITRI="${citriGlimmer}/bin/citri-server" ;;
+		esac
+		if [ -n "$CITRI" ]; then
+			case "$NIXLLM_REASONING" in
+				off|0)      CITRI_REASONING=off ;;
+				low)        CITRI_REASONING=low ;;
+				*)          CITRI_REASONING=high ;;
+			esac
+			if [ "$NIXLLM_API_KEY" != off ] && [ -s "${apiKeyF}" ]; then
+				export CITRI_API_KEY_FILE="${apiKeyF}"
+			fi
+			export CITRI_REASONING CITRI_GPU="''${VK_INDEX:-0}" CITRI_CTX="$NIXLLM_CTX" CITRI_HOST="$NIXLLM_HOST" CITRI_PORT="$NIXLLM_PORT"
+			export OMP_NUM_THREADS=4 OMP_THREAD_LIMIT=4
+			export VK_ICD_FILENAMES=/run/opengl-driver/share/vulkan/icd.d/radeon_icd.x86_64.json
+			echo "nixllm: starting $NIXLLM_BACKEND server on $NIXLLM_HOST:$NIXLLM_PORT (model: $MODEL)"
+			# shellcheck disable=SC2086
+			exec "$CITRI" "$MODEL" $NIXLLM_EXTRA_ARGS
 		fi
 
 		MMPROJ_ARGS=""
@@ -376,6 +407,11 @@ let
 			rocm)   SERVER="${llamaCppRocm}/bin/llama-server" ;;
 			vulkan) SERVER="${llamaCppVulkan}/bin/llama-server" ;;
 			vulkan-next) SERVER="${llamaCppVulkanNext}/bin/llama-server" ;;
+			enigma-rocm)
+				SERVER="${llamaCppEnigma}/bin/enigma-27b-server"
+				# where it keeps the converted draft head (~1 min to make)
+				export LLAMA_MTP_REQUANT_CACHE="${stateDir}/llama-mtp"
+				mkdir -p "$LLAMA_MTP_REQUANT_CACHE" ;;
 			*)      echo "nixllm: unknown backend: $NIXLLM_BACKEND" >&2; exit 1 ;;
 		esac
 

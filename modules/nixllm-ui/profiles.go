@@ -95,6 +95,13 @@ func (c *ComfySpec) allFiles() []ComfyFile {
 type Download struct {
 	Repo  string   `json:"repo"`
 	Files []string `json:"files"`
+	// Also is files from other repos (a drafter, say).
+	Also []Download `json:"also,omitempty"`
+}
+
+// all is the download and its Also, one per repo.
+func (d *Download) all() []Download {
+	return append([]Download{*d}, d.Also...)
 }
 
 type Profile struct {
@@ -387,7 +394,11 @@ func llamaStatus(p Profile) string {
 		return "model not on disk: " + p.Llama.Model
 	}
 	if p.Download != nil {
-		for _, f := range p.Download.Files {
+		var files []string
+		for _, d := range p.Download.all() {
+			files = append(files, d.Files...)
+		}
+		for _, f := range files {
 			if _, err := os.Stat(filepath.Join(filepath.Dir(p.Llama.Model), filepath.Base(f))); err != nil {
 				return "file missing: " + filepath.Base(f) + " (d: download)"
 			}
@@ -421,8 +432,10 @@ func downloadCommand(p Profile) string {
 	}
 	var parts []string
 	if p.Engine != "comfy" && p.Download != nil {
-		for _, f := range p.Download.Files {
-			parts = append(parts, "nixllm pull "+shQuote(p.Download.Repo)+" "+shQuote(f))
+		for _, d := range p.Download.all() {
+			for _, f := range d.Files {
+				parts = append(parts, "nixllm pull "+shQuote(d.Repo)+" "+shQuote(f))
+			}
 		}
 	}
 	if (p.Engine == "comfy" || p.Engine == "imaging") && p.Comfy != nil {
