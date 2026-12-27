@@ -258,29 +258,31 @@ in
 						options.baseURL = "http://192.168.2.149:8080/v1";
 						models."Qwen3.8-27B-Q4_K_M.gguf" = { name = "Local Qwen (IP)"; attachment = false; modalities = { input = [ "text" ]; output = [ "text" ]; }; };
 					};
+					# gpu-a / gpu-b run Qwen4-35B-A3B on Citri with images (nixllm-profiles.nix, *-citri). The model id is
+					# the old one because stations are saved with it; the server answers to any name.
 					provider."home-nixllm-a" = {
 						npm = "@ai-sdk/openai-compatible";
 						name = "nixllm (double A / GPU 0)";
 						options.baseURL = "http://nixllm:8091/v1";
-						models."Qwen3.8-27B-Q4_K_M.gguf" = { name = "Local Qwen (GPU A)"; attachment = false; modalities = { input = [ "text" ]; output = [ "text" ]; }; };
+						models."Qwen3.8-27B-Q4_K_M.gguf" = { name = "Qwen4 35B (GPU A)"; attachment = true; modalities = { input = [ "text" "image" ]; output = [ "text" ]; }; };
 					};
 					provider."home-nixllm-b" = {
 						npm = "@ai-sdk/openai-compatible";
 						name = "nixllm (double B / GPU 1)";
 						options.baseURL = "http://nixllm:8092/v1";
-						models."Qwen3.8-27B-Q4_K_M.gguf" = { name = "Local Qwen (GPU B)"; attachment = false; modalities = { input = [ "text" ]; output = [ "text" ]; }; };
+						models."Qwen3.8-27B-Q4_K_M.gguf" = { name = "Qwen4 35B (GPU B)"; attachment = true; modalities = { input = [ "text" "image" ]; output = [ "text" ]; }; };
 					};
 					provider."home-nixllm-ip-a" = {
 						npm = "@ai-sdk/openai-compatible";
 						name = "nixllm (double A / GPU 0, IP)";
 						options.baseURL = "http://192.168.2.149:8091/v1";
-						models."Qwen3.8-27B-Q4_K_M.gguf" = { name = "Local Qwen (IP A)"; attachment = false; modalities = { input = [ "text" ]; output = [ "text" ]; }; };
+						models."Qwen3.8-27B-Q4_K_M.gguf" = { name = "Qwen4 35B (IP A)"; attachment = true; modalities = { input = [ "text" "image" ]; output = [ "text" ]; }; };
 					};
 					provider."home-nixllm-ip-b" = {
 						npm = "@ai-sdk/openai-compatible";
 						name = "nixllm (double B / GPU 1, IP)";
 						options.baseURL = "http://192.168.2.149:8092/v1";
-						models."Qwen3.8-27B-Q4_K_M.gguf" = { name = "Local Qwen (IP B)"; attachment = false; modalities = { input = [ "text" ]; output = [ "text" ]; }; };
+						models."Qwen3.8-27B-Q4_K_M.gguf" = { name = "Qwen4 35B (IP B)"; attachment = true; modalities = { input = [ "text" "image" ]; output = [ "text" ]; }; };
 					};
 					# Image recognition: the VLM of nixllm-profiles.nix's qwen3-vl-8b / imaging-zimage-qwen3vl,
 					# put on gpu-a (port 8091) in 'nixllm ui'. One model per port, so the name is cosmetic.

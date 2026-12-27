@@ -342,8 +342,18 @@ let
 			exit 1
 		fi
 
-		# Citri: its extra args are --draft, --ngram-table and --cache-mib; sampling comes from its own defaults and
-		# the request.
+		MMPROJ_ARGS=""
+		if [ -s "${mmprojFile}" ]; then
+			MP="$(cat "${mmprojFile}")"
+			if [ -f "$MP" ]; then
+				MMPROJ_ARGS="--mmproj $MP"
+			else
+				echo "nixllm: mmproj set but missing, ignoring: $MP" >&2
+			fi
+		fi
+
+		# Citri: its extra args are --draft, --ngram-table, --cache-mib and --plain-model; sampling comes from its own
+		# defaults and the request.
 		CITRI=""
 		case "$NIXLLM_BACKEND" in
 			citri)         CITRI="${citriQwen4}/bin/citri-server" ;;
@@ -363,17 +373,7 @@ let
 			export VK_ICD_FILENAMES=/run/opengl-driver/share/vulkan/icd.d/radeon_icd.x86_64.json
 			echo "nixllm: starting $NIXLLM_BACKEND server on $NIXLLM_HOST:$NIXLLM_PORT (model: $MODEL)"
 			# shellcheck disable=SC2086
-			exec "$CITRI" "$MODEL" $NIXLLM_EXTRA_ARGS
-		fi
-
-		MMPROJ_ARGS=""
-		if [ -s "${mmprojFile}" ]; then
-			MP="$(cat "${mmprojFile}")"
-			if [ -f "$MP" ]; then
-				MMPROJ_ARGS="--mmproj $MP"
-			else
-				echo "nixllm: mmproj set but missing, ignoring: $MP" >&2
-			fi
+			exec "$CITRI" "$MODEL" $MMPROJ_ARGS $NIXLLM_EXTRA_ARGS
 		fi
 
 		APIKEY_ARGS=""
