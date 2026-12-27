@@ -1,0 +1,70 @@
+diff --git a/ext/citri/engine/qwen4/rx7900xtx/CMakeLists.txt b/ext/citri/engine/qwen4/rx7900xtx/CMakeLists.txt
+index 40617d6..fb8b329 100644
+--- a/ext/citri/engine/qwen4/rx7900xtx/CMakeLists.txt
++++ b/ext/citri/engine/qwen4/rx7900xtx/CMakeLists.txt
+@@ -12,6 +12,7 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+ set(GGML_BACKEND_DL OFF)
+ # Image input: build llama.cpp's mtmd library on its own, without video.
+ set(LLAMA_BUILD_MTMD ON)
++set(GGML_VULKAN ON CACHE BOOL "" FORCE)
+ set(MTMD_VIDEO OFF CACHE BOOL "" FORCE)
+ add_subdirectory("${llama_src}" llama EXCLUDE_FROM_ALL)
+ find_package(Vulkan REQUIRED)
+diff --git a/ext/citri/engine/qwen4/rx7900xtx/vision.c b/ext/citri/engine/qwen4/rx7900xtx/vision.c
+index a4b651d..32de286 100644
+--- a/ext/citri/engine/qwen4/rx7900xtx/vision.c
++++ b/ext/citri/engine/qwen4/rx7900xtx/vision.c
+@@ -6,6 +6,7 @@
+ #include "llama.h"
+ #include "mtmd.h"
+ #include "mtmd-helper.h"
++#include "ggml-backend.h"
+ 
+ #include <string.h>
+ 
+@@ -38,9 +39,21 @@ static void free_bitmap(struct mtmd_helper_bitmap_wrapper *w) {
+     if (w->video_ctx) mtmd_helper_video_free(w->video_ctx);
+ }
+ 
+-static VALUE vision_open(VALUE self, VALUE path, VALUE vocab, VALUE width, VALUE threads) {
++// gpu: nil for the CPU, or the PCI address of the GPU to encode on.
++static VALUE vision_open(VALUE self, VALUE path, VALUE vocab, VALUE width, VALUE threads, VALUE gpu) {
+     struct mtmd_context_params params = mtmd_context_params_default();
+-    params.use_gpu = false;
++    params.use_gpu = !NIL_P(gpu);
++    if (params.use_gpu) {
++        const char *address = StringValueCStr(gpu);
++        for (size_t i = 0; i < ggml_backend_dev_count() && !params.device; ++i) {
++            ggml_backend_dev_t device = ggml_backend_dev_get(i);
++            struct ggml_backend_dev_props props;
++            ggml_backend_dev_get_props(device, &props);
++            if (props.type == GGML_BACKEND_DEVICE_TYPE_GPU && props.device_id && !strcmp(props.device_id, address))
++                params.device = device;
++        }
++        if (!params.device) rb_raise(rb_eArgError, "ggml has no GPU at %s", address);
++    }
+     params.use_mmap = true;
+     params.n_threads = NUM2INT(threads);
+     params.print_timings = false;
+@@ -111,7 +124,7 @@ static VALUE vision_encode(VALUE self, VALUE value, VALUE bytes) {
+ void citri_init_vision(VALUE citri) {
+     vision_class = rb_define_class_under(citri, "Vision", rb_cObject);
+     rb_undef_alloc_func(vision_class);
+-    rb_define_singleton_method(vision_class, "native_open", vision_open, 4);
++    rb_define_singleton_method(vision_class, "native_open", vision_open, 5);
+     rb_define_singleton_method(vision_class, "close", vision_close, 1);
+     rb_define_singleton_method(vision_class, "encode", vision_encode, 2);
+ }
+diff --git a/lib/citri/engine/qwen4/rx7900xtx/images.rb b/lib/citri/engine/qwen4/rx7900xtx/images.rb
+index ef58743..5da3e59 100644
+--- a/lib/citri/engine/qwen4/rx7900xtx/images.rb
++++ b/lib/citri/engine/qwen4/rx7900xtx/images.rb
+@@ -16,7 +16,7 @@ class Citri::Engine::Qwen4::RX7900XTX
+     def self.plain(ids) = ids.map { |id| id.negative? ? TOKEN : id }
+ 
+     def initialize(mmproj, vocab, width, threads: Etc.nprocessors, budget: 1024**3)
+-      @handle = Vision.native_open(mmproj, vocab, width, threads)
++      @handle = Vision.native_open(mmproj, vocab, width, threads, ENV['CITRI_VISION_GPU'])
+       @width, @budget = width, budget
+       @by_digest, @by_index = {}, {}
+       @next = 0

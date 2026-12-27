@@ -369,7 +369,9 @@ let
 				export CITRI_API_KEY_FILE="${apiKeyF}"
 			fi
 			export CITRI_REASONING CITRI_GPU="''${VK_INDEX:-0}" CITRI_CTX="$NIXLLM_CTX" CITRI_HOST="$NIXLLM_HOST" CITRI_PORT="$NIXLLM_PORT"
-			export OMP_NUM_THREADS=4 OMP_THREAD_LIMIT=4
+			# the card Qwen4 encodes images on, by PCI address (unset: the CPU)
+			[ -z "${pci:-}" ] || export CITRI_VISION_GPU="$pci"
+			export OMP_NUM_THREADS=4 OMP_THREAD_LIMIT=16
 			export VK_ICD_FILENAMES=/run/opengl-driver/share/vulkan/icd.d/radeon_icd.x86_64.json
 			echo "nixllm: starting $NIXLLM_BACKEND server on $NIXLLM_HOST:$NIXLLM_PORT (model: $MODEL)"
 			# shellcheck disable=SC2086

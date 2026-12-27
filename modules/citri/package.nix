@@ -12,6 +12,7 @@
 , python3
 , ruby
 , shaderc
+, spirv-headers
 , spirv-tools
 , vulkan-headers
 , vulkan-loader
@@ -45,6 +46,8 @@ let
 					p -d engine -p1 < $patches/$f.patch
 				done
 				p -p1 < $patches/system-checkpoint.patch
+				# ours: images encoded on the GPU ($CITRI_VISION_GPU), as the glimmer engine does
+				p -d engine -p1 < ${./vision-gpu.patch}
 				# LangFix, an answer filter, is not used: its weights stay out
 				mkdir -p engine/deps/qwen4-langfix engine/build
 				touch -d 2000-01-01 engine/deps/qwen4-langfix/langfix_v4.pt
@@ -88,7 +91,7 @@ stdenv.mkDerivation {
 	dontUnpack = true;
 	dontUseCmakeConfigure = true;
 	nativeBuildInputs = [ cmake makeWrapper python3 ruby shaderc spirv-tools ];
-	buildInputs = [ vulkan-headers vulkan-loader ];
+	buildInputs = [ spirv-headers vulkan-headers vulkan-loader ];
 
 	buildPhase = ''
 		runHook preBuild

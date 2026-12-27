@@ -1,6 +1,6 @@
 # Citri behind its OpenAI-compatible API, for a nixllm ui card (llama.backend = "citri" or "citri-glimmer").
 # usage: citri-server MODEL.gguf [--draft FILE] [--ngram-table FILE] [--mmproj FILE] [--cache-mib N] [--plain-model NAME]
-# --mmproj turns image input on (Citri encodes images on the CPU). --plain-model: requests for this model name don't
+# --mmproj turns image input on (encoded on the GPU at PCI address CITRI_VISION_GPU, else on the CPU, ~17 s each). --plain-model: requests for this model name don't
 # think unless they ask to, for clients that can't say so and cap the answer (super-badger's image decode model).
 # The rest comes from CITRI_* (wrx80-local-ai.nix's launch script): GPU (Vulkan index), CTX, REASONING, HOST, PORT,
 # API_KEY_FILE.
