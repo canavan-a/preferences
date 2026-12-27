@@ -11,15 +11,15 @@
 , gpuTargets ? [ "gfx1100" ]
 }:
 let
-	version = "2026.12.8";
+	version = "2026.12.14";
 
 	# Our fork, so the source stays available if upstream goes away. Don't move rev without reading the diff first:
 	# syncing the fork alone changes nothing here.
 	src = fetchFromGitHub {
 		owner = "canavan-a";
 		repo = "Carnelian";
-		rev = "cce8420b6f6ab870015f2dd0eb2ef209a9657900";   # tag v2026.12.8
-		hash = "sha256-V04SYt88NuUTM2QijPc6DDoOQ5vh4ACog2B7SGMdo/I=";
+		rev = "57842e6164088f94d84efb320baf43b82d7a2b24";
+		hash = "sha256-NLA/H6cMw2mGyiV5IktOJwQrOM8e5XCXAZ8s6Egt65M=";
 	};
 
 	# Server + pack tools (terminal/requirements.txt, versions from nixpkgs not its pins).

@@ -16,9 +16,25 @@
 #                      comfy.edit (optional, a second ComfyUI spec: family qwen-image-edit + its own files) is the
 #                      instruction-edit model of 'nixllm img edit'; gen/remix use the main comfy.* spec.
 #                      comfy.files and comfy.edit.files are downloaded together (see "imaging-all").
-#   download:          what 'd' in the UI pulls when the model is missing (repo + files in it).
+#   download:          what 'd' in the UI pulls when the model is missing (repo + files in it; also = files from
+#                      other repos).
 { modelsDir }:
 let
+	# DFlash2, the small model that drafts for Qwen4-35B-A3B under Citri (0.8 GB).
+	qwen4Drafter = "Qwen4-35B-A3B-DFlash2-BF16.gguf";
+	qwen4DrafterDownload = { repo = "gufo-org/Qwen4-35B-A3B-DFlash2-GGUF"; files = [ qwen4Drafter ]; };
+	# Citri (Vulkan, Enigma LABZ's build): no vision, one request at a time. ngl, flashAttn and sampleArgs are
+	# llama.cpp's and do nothing here.
+	citri = {
+		backend = "citri";
+		ngl = 999;
+		flashAttn = "on";
+		parallel = 1;
+		reasoning = "full";
+		sampleArgs = "";
+		apiKey = "off";
+	};
+
 	# Qwen's thinking-mode sampling, the same as Strata's default for Flash-Next.
 	qwenThinking = "--temp 1.0 --top-p 0.95 --top-k 20 --min-p 0 --presence-penalty 0";
 
@@ -337,6 +353,102 @@ in
 		description = "Qwen4-35B-A3B Uncensored Heretic v3 (GSQ-RCO IQ3_S, smaller) on Carnelian, MTP on, 256K context, no API key";
 		engine = "carnelian";
 		carnelian = { model = "qwen4-heretic-v3-iq3s"; ctx = 262144; effort = "high"; apiKey = "off"; };
+	};
+
+	# The same file on Citri. Measured on this box (2026-12-26): code 422-491 tok/s, prose 285-363 without
+	# thinking, reading ~4,800-5,700; Carnelian does ~245-275, ~191-209 and ~4,900. The n-gram table is the UD-IQ4_XS quant's second file.
+	"qwen4-heretic-v3-iq3s-citri" = {
+		description = "Qwen4-35B-A3B Uncensored Heretic v3 (GSQ-RCO IQ3_S, smaller) on Citri/Enigma, fastest, 256K context, no API key";
+		engine = "llama";
+		llama = citri // {
+			model = "${modelsDir}/Qwen4-35B-A3B-Uncensored-Heretic-v3-GSQ-RCO-IQ3_S-00001-of-00002.gguf";
+			ctx = 262144;
+			extraArgs = "--draft ${modelsDir}/${qwen4Drafter} --ngram-table ${modelsDir}/Qwen4-35B-A3B-Uncensored-Heretic-v3-UD-IQ4_XS-00002-of-00002.gguf";
+		};
+		download = {
+			repo = "OS-Software/Qwen4-35B-A3B-Uncensored-Heretic-v3-GGUF";
+			files = [
+				"Qwen4-35B-A3B-Uncensored-Heretic-v3-GSQ-RCO-IQ3_S-00001-of-00002.gguf"
+				"Qwen4-35B-A3B-Uncensored-Heretic-v3-UD-IQ4_XS-00002-of-00002.gguf"
+			];
+			also = [ qwen4DrafterDownload ];
+		};
+	};
+
+	"qwen4-heretic-v3-citri" = {
+		description = "Qwen4-35B-A3B Uncensored Heretic v3 (UD-IQ4_XS) on Citri/Enigma, 128K context, no API key";
+		engine = "llama";
+		llama = citri // {
+			model = "${modelsDir}/Qwen4-35B-A3B-Uncensored-Heretic-v3-UD-IQ4_XS-00001-of-00002.gguf";
+			ctx = 131072;
+			extraArgs = "--draft ${modelsDir}/${qwen4Drafter}";
+		};
+		download = {
+			repo = "OS-Software/Qwen4-35B-A3B-Uncensored-Heretic-v3-GGUF";
+			files = [
+				"Qwen4-35B-A3B-Uncensored-Heretic-v3-UD-IQ4_XS-00001-of-00002.gguf"
+				"Qwen4-35B-A3B-Uncensored-Heretic-v3-UD-IQ4_XS-00002-of-00002.gguf"
+			];
+			also = [ qwen4DrafterDownload ];
+		};
+	};
+
+	# The model Enigma LABZ tuned this engine for: another uncensored version, in a still smaller quant. Their
+	# figures at temperature 0: code 465 tok/s, prose 283. Uses Heretic's n-gram table, which is the base model's.
+	"qwen4-sc117-iq3xxs-citri" = {
+		description = "Qwen4-35B-A3B abliterated (SC117 GSQ-RCO IQ3_XXS) on Citri/Enigma, 256K context, no API key";
+		engine = "llama";
+		llama = citri // {
+			model = "${modelsDir}/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-abliterated-00001-of-00002.gguf";
+			ctx = 262144;
+			extraArgs = "--draft ${modelsDir}/${qwen4Drafter} --ngram-table ${modelsDir}/Qwen4-35B-A3B-Uncensored-Heretic-v3-UD-IQ4_XS-00002-of-00002.gguf";
+		};
+		download = {
+			repo = "SC117/Qwen4-35B-A3B-abliterated-GSQ-RCO-GGUF";
+			files = [ "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-abliterated-00001-of-00002.gguf" ];
+			also = [
+				{ repo = "OS-Software/Qwen4-35B-A3B-Uncensored-Heretic-v3-GGUF"; files = [ "Qwen4-35B-A3B-Uncensored-Heretic-v3-UD-IQ4_XS-00002-of-00002.gguf" ]; }
+				qwen4DrafterDownload
+			];
+		};
+	};
+
+	# Not uncensored. Enigma's figures: code 287 tok/s, prose 140, reading ~1,000-1,200.
+	"muse-glimmer-30b-citri" = {
+		description = "Muse Glimmer 1.5 30B (Unsloth UD-Q4_K_XL) on Citri/Enigma, 500K context, no API key";
+		engine = "llama";
+		llama = citri // {
+			backend = "citri-glimmer";
+			model = "${modelsDir}/Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf";
+			ctx = 500000;
+			extraArgs = "--draft ${modelsDir}/dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf --cache-mib 4096";
+		};
+		download = {
+			repo = "unsloth/Muse-Glimmer-1.5-30B-GGUF";
+			files = [ "Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf" "dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf" ];
+		};
+	};
+
+	# The qwen3.8-27b file on Enigma's llama.cpp (ROCm). Text only; their figures: ~120 tok/s, against ~60 for stock.
+	"qwen3.8-27b-enigma" = {
+		description = "Qwen3.8 27B abliterated (Huihui UD-Q4_K_XL) on Enigma's llama.cpp, MTP on, 256K context, no API key";
+		engine = "llama";
+		llama = {
+			model = "${modelsDir}/Huihui-Qwen3.8-27B-abliterated-UD-Q4_K_XL.gguf";
+			backend = "enigma-rocm";
+			ctx = 262144;
+			ngl = 999;
+			flashAttn = "on";
+			parallel = 1;
+			reasoning = "full";
+			sampleArgs = "--temp 1.0 --top-p 0.95 --top-k 20 --min-p 0";
+			extraArgs = "-ctk q4_0 -ctv q4_0 -ctkd q4_0 -ctvd q4_0 --cache-ram 8192";
+			apiKey = "off";
+		};
+		download = {
+			repo = "huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF";
+			files = [ "Huihui-Qwen3.8-27B-abliterated-UD-Q4_K_XL.gguf" ];
+		};
 	};
 
 	# Its experts take ~52 GiB of RAM, so not beside Strata (the UI refuses).
