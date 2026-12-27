@@ -23,7 +23,8 @@ let
 	# DFlash2, the small model that drafts for Qwen4-35B-A3B under Citri (0.8 GB).
 	qwen4Drafter = "Qwen4-35B-A3B-DFlash2-BF16.gguf";
 	qwen4DrafterDownload = { repo = "gufo-org/Qwen4-35B-A3B-DFlash2-GGUF"; files = [ qwen4Drafter ]; };
-	# Citri (Vulkan, Enigma LABZ's build): no vision, one request at a time. ngl, flashAttn and sampleArgs are
+	qwen4Mmproj = "mmproj-Qwen4-35B-A3B-BF16.gguf";
+	# Citri (Vulkan, Enigma LABZ's build): one request at a time. ngl, flashAttn and sampleArgs are
 	# llama.cpp's and do nothing here.
 	citri = {
 		backend = "citri";
@@ -34,6 +35,10 @@ let
 		sampleArgs = "";
 		apiKey = "off";
 	};
+	# Qwen4 on it, with images. super-badger's image decode model asks gpu-a for "qwen3-vl-8b" and caps the answer at
+	# 1024 tokens, so requests by that name don't think.
+	citriQwen4 = citri // { mmproj = "${modelsDir}/${qwen4Mmproj}"; };
+	citriQwen4Args = "--draft ${modelsDir}/${qwen4Drafter} --plain-model qwen3-vl-8b";
 
 	# Qwen's thinking-mode sampling, the same as Strata's default for Flash-Next.
 	qwenThinking = "--temp 1.0 --top-p 0.95 --top-k 20 --min-p 0 --presence-penalty 0";
@@ -358,36 +363,38 @@ in
 	# The same file on Citri. Measured on this box (2026-12-26): code 422-491 tok/s, prose 285-363 without
 	# thinking, reading ~4,800-5,700; Carnelian does ~245-275, ~191-209 and ~4,900. The n-gram table is the UD-IQ4_XS quant's second file.
 	"qwen4-heretic-v3-iq3s-citri" = {
-		description = "Qwen4-35B-A3B Uncensored Heretic v3 (GSQ-RCO IQ3_S, smaller) on Citri/Enigma, fastest, 256K context, no API key";
+		description = "Qwen4-35B-A3B Uncensored Heretic v3 (GSQ-RCO IQ3_S, smaller) on Citri/Enigma, fastest, images, 256K context, no API key";
 		engine = "llama";
-		llama = citri // {
+		llama = citriQwen4 // {
 			model = "${modelsDir}/Qwen4-35B-A3B-Uncensored-Heretic-v3-GSQ-RCO-IQ3_S-00001-of-00002.gguf";
 			ctx = 262144;
-			extraArgs = "--draft ${modelsDir}/${qwen4Drafter} --ngram-table ${modelsDir}/Qwen4-35B-A3B-Uncensored-Heretic-v3-UD-IQ4_XS-00002-of-00002.gguf";
+			extraArgs = "${citriQwen4Args} --ngram-table ${modelsDir}/Qwen4-35B-A3B-Uncensored-Heretic-v3-UD-IQ4_XS-00002-of-00002.gguf";
 		};
 		download = {
 			repo = "OS-Software/Qwen4-35B-A3B-Uncensored-Heretic-v3-GGUF";
 			files = [
 				"Qwen4-35B-A3B-Uncensored-Heretic-v3-GSQ-RCO-IQ3_S-00001-of-00002.gguf"
 				"Qwen4-35B-A3B-Uncensored-Heretic-v3-UD-IQ4_XS-00002-of-00002.gguf"
+				qwen4Mmproj
 			];
 			also = [ qwen4DrafterDownload ];
 		};
 	};
 
 	"qwen4-heretic-v3-citri" = {
-		description = "Qwen4-35B-A3B Uncensored Heretic v3 (UD-IQ4_XS) on Citri/Enigma, 128K context, no API key";
+		description = "Qwen4-35B-A3B Uncensored Heretic v3 (UD-IQ4_XS) on Citri/Enigma, images, 128K context, no API key";
 		engine = "llama";
-		llama = citri // {
+		llama = citriQwen4 // {
 			model = "${modelsDir}/Qwen4-35B-A3B-Uncensored-Heretic-v3-UD-IQ4_XS-00001-of-00002.gguf";
 			ctx = 131072;
-			extraArgs = "--draft ${modelsDir}/${qwen4Drafter}";
+			extraArgs = "${citriQwen4Args}";
 		};
 		download = {
 			repo = "OS-Software/Qwen4-35B-A3B-Uncensored-Heretic-v3-GGUF";
 			files = [
 				"Qwen4-35B-A3B-Uncensored-Heretic-v3-UD-IQ4_XS-00001-of-00002.gguf"
 				"Qwen4-35B-A3B-Uncensored-Heretic-v3-UD-IQ4_XS-00002-of-00002.gguf"
+				qwen4Mmproj
 			];
 			also = [ qwen4DrafterDownload ];
 		};
@@ -396,18 +403,18 @@ in
 	# The model Enigma LABZ tuned this engine for: another uncensored version, in a still smaller quant. Their
 	# figures at temperature 0: code 465 tok/s, prose 283. Uses Heretic's n-gram table, which is the base model's.
 	"qwen4-sc117-iq3xxs-citri" = {
-		description = "Qwen4-35B-A3B abliterated (SC117 GSQ-RCO IQ3_XXS) on Citri/Enigma, 256K context, no API key";
+		description = "Qwen4-35B-A3B abliterated (SC117 GSQ-RCO IQ3_XXS) on Citri/Enigma, images, 256K context, no API key";
 		engine = "llama";
-		llama = citri // {
+		llama = citriQwen4 // {
 			model = "${modelsDir}/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-abliterated-00001-of-00002.gguf";
 			ctx = 262144;
-			extraArgs = "--draft ${modelsDir}/${qwen4Drafter} --ngram-table ${modelsDir}/Qwen4-35B-A3B-Uncensored-Heretic-v3-UD-IQ4_XS-00002-of-00002.gguf";
+			extraArgs = "${citriQwen4Args} --ngram-table ${modelsDir}/Qwen4-35B-A3B-Uncensored-Heretic-v3-UD-IQ4_XS-00002-of-00002.gguf";
 		};
 		download = {
 			repo = "SC117/Qwen4-35B-A3B-abliterated-GSQ-RCO-GGUF";
 			files = [ "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-abliterated-00001-of-00002.gguf" ];
 			also = [
-				{ repo = "OS-Software/Qwen4-35B-A3B-Uncensored-Heretic-v3-GGUF"; files = [ "Qwen4-35B-A3B-Uncensored-Heretic-v3-UD-IQ4_XS-00002-of-00002.gguf" ]; }
+				{ repo = "OS-Software/Qwen4-35B-A3B-Uncensored-Heretic-v3-GGUF"; files = [ "Qwen4-35B-A3B-Uncensored-Heretic-v3-UD-IQ4_XS-00002-of-00002.gguf" qwen4Mmproj ]; }
 				qwen4DrafterDownload
 			];
 		};
