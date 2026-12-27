@@ -17,6 +17,7 @@
 	# Secrets, put on the box once (never in this repo):
 	#   sudo install -Dm600 /dev/stdin /etc/sippycup/root-password   # the app sign-in
 	#   sudo install -Dm600 /dev/stdin /etc/sippycup/sip-password    # the sub account's SIP password
+	#   /etc/sippycup/sip-password-florida (same way)
 	#   /etc/sippycup/voipms-api-user, voipms-api-password, webhook-secret (same way)
 	services.sippycup = {
 		enable = true;
@@ -29,6 +30,15 @@
 			# Encrypted SIP Traffic is on for the sub account: TLS + SRTP.
 			transport = "tls";
 		};
+		# Same POP and TLS as above; its sub account has Encrypted SIP on too.
+		extraLines = [
+			{
+				name = "Florida";
+				user = "592487_florida";
+				did = "+17864653840";
+				passwordFile = "/etc/sippycup/sip-password-florida";
+			}
+		];
 		media = {
 			publicIP = "13.184.85.196";
 			stun = "none"; # the public address is known; a STUN one would be wrong here
