@@ -23,6 +23,7 @@
 		enable = true;
 		rootPasswordFile = "/etc/sippycup/root-password";
 		sip = {
+			name = "New York";
 			server = "newyork3.voip.ms";
 			user = "592487_monkey";
 			did = "+15185953475";
