@@ -284,6 +284,21 @@ def llama_live_tps(sport, slots):
         return True, tps
 
 
+totals_prev = {}         # port -> (tokens generated, seconds spent generating)
+
+
+def totals_tps(sport, m):
+    """tokens/s since the last call, from a server's running totals, or None when they haven't moved."""
+    n, s = m.get("tokens_predicted_total"), m.get("tokens_predicted_seconds_total")
+    if n is None or s is None:
+        return None
+    with llama_lock:
+        prev, totals_prev[sport] = totals_prev.get(sport), (n, s)
+    if prev and n > prev[0] and s > prev[1]:
+        return (n - prev[0]) / (s - prev[1])
+    return None
+
+
 def down_stats(st, gpus, mem):
     """A mapped station no Strata server serves: a llama-server's numbers when one answers on its port (nixllm
     ui / split cards, nixllm start / double), else down (nothing is running there)."""
@@ -292,6 +307,8 @@ def down_stats(st, gpus, mem):
         generating, live = llama_live_tps(st["port"], llama_slots(st["port"]))
         generating = generating or (m.get("requests_processing") or 0) > 0
         finished = m.get("predicted_tokens_seconds")
+        if finished is None:    # Pyroclast: only running totals
+            finished = totals_tps(st["port"], m)
         if finished:
             with llama_lock:
                 llama_last_tps[st["port"]] = finished
