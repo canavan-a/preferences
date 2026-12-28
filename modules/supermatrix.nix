@@ -22,11 +22,8 @@
 		environmentFile = "/etc/supermatrix/env";
 		# Ports public bridges may use (opened in the firewall too; the EC2
 		# security group must match). For sippy-cup (modules/sippycup.nix):
-		# app audio 10200, VoIP.ms audio 10000-10018, TURN 5349.
-		publicBridges = {
-			ports = [ 10200 5349 ];
-			portRanges = [ { from = 10000; to = 10018; } ];
-		};
+		# app audio 10200, TURN 5349. Not 10000-10018: sippy listens there itself.
+		publicBridges.ports = [ 10200 5349 ];
 	};
 
 	# A relay on the server's own box, for services that run here (sippy-cup):
