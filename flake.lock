@@ -511,11 +511,11 @@
     },
     "nixpkgs-brave": {
       "locked": {
-        "lastModified": 1798474901,
-        "narHash": "sha256-UytvepPdspRc3KIG2HqyaYUDNe12ME0F6zrrw7GSRyU=",
+        "lastModified": 1798479576,
+        "narHash": "sha256-Rc7vxUsLoFJfj2CqNUUOYCPBsVK89+nVKSbQuvhMnNg=",
         "owner": "nixos",
         "repo": "nixpkgs",
-        "rev": "edbb2f32146dd38d5fae26cdaafc752be1608210",
+        "rev": "0f5b65be7c303103049a2807c10eeaea380fa8ff",
         "type": "github"
       },
       "original": {
@@ -883,11 +883,11 @@
         "nixpkgs": "nixpkgs_9"
       },
       "locked": {
-        "lastModified": 1798476290,
-        "narHash": "sha256-5LIYHSOWba8zKPihaWGXVBzaS5kMWDnbSm2Oop/oX3s=",
+        "lastModified": 1798481300,
+        "narHash": "sha256-v9v/rKnvjb8/b5ecnbXdq4KkHHSsrWZnp7L9MVWPq4c=",
         "owner": "canavan-a",
         "repo": "sippy-cup",
-        "rev": "ee5b2939a243fdc53f9e77f069246036f560b047",
+        "rev": "b9b2698e57ac13bfd16605529a58a4f888718515",
         "type": "github"
       },
       "original": {
@@ -994,11 +994,11 @@
         "nixpkgs": "nixpkgs_13"
       },
       "locked": {
-        "lastModified": 1795490007,
-        "narHash": "sha256-+XpKuh2IBva9TACiKY/HmH47tW+LJ41OcBKoVnCv3uo=",
+        "lastModified": 1798480801,
+        "narHash": "sha256-qXbo7e515oUz3kJ+XQtypVjlROe1GvhDv3n22M7nSaU=",
         "owner": "canavan-a",
         "repo": "super-calendar",
-        "rev": "13e6174e2e972a0002e821f3c0a476c7652ba5cb",
+        "rev": "eeb61c5ec467d0b62458c6b42dda1ca78cc6b567",
         "type": "github"
       },
       "original": {
