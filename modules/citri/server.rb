@@ -86,6 +86,8 @@ args = {model: model, draft: opts[:draft], vision: !!opts[:mmproj], mmproj: opts
         reasoning: env['REASONING', 'high'], model_id: model_id, cache_storage: :ram, cache_size: opts[:cache] || 8192}
 # One penalty with and without thinking: a change of sampler rebuilds Qwen4's GPU graph, about 7 s.
 args[:presence_penalty] = 0.0 if FAMILY == 'qwen4'
+# Muse often calls a tool as "websearch.websearch"; the strict parser returns those calls as text.
+args[:tolerant_tool_calls] = true if FAMILY == 'glimmer'
 engine = NixllmCitri.new(**args)
 engine.plain_model = opts[:plain]
 key = env['API_KEY_FILE']
