@@ -63,8 +63,8 @@ let
 		'';
 	});
 
-	# Upstream builds two NemoChonk programs. "strata-nemochonk" reads Strata's own .strata packs only; the one
-	# built here, strata-nemochonk-pr, is the one its launcher uses for ordinary GGUFs.
+	# Upstream's two NemoChonk programs, chosen as its launcher does: strata-nemochonk (CMake target "ncx") runs
+	# .strata packs and the GSQ-RCO GGUFs, strata-nemochonk-pr every other GGUF.
 	engineNemochonk = stdenv.mkDerivation (common // {
 		pname = "carnelian-engine-nemochonk";
 		cmakeDir = "../engine/src/nemochonk/hip";
@@ -74,10 +74,10 @@ let
 			(lib.cmakeFeature "CMAKE_CXX_COMPILER" "${rocmPackages.clr.hipClangPath}/clang++")
 			(lib.cmakeFeature "NC_HIP_ARCH" archs)
 		];
-		ninjaFlags = [ "strata-nemochonk-pr" ];
+		ninjaFlags = [ "strata-nemochonk-pr" "ncx" ];
 		installPhase = ''
 			runHook preInstall
-			install -Dm755 strata-nemochonk-pr $out/libexec/carnelian/strata-nemochonk-pr
+			install -Dm755 -t $out/libexec/carnelian strata-nemochonk-pr strata-nemochonk
 			runHook postInstall
 		'';
 	});
@@ -97,7 +97,7 @@ stdenv.mkDerivation {
 		cp -r engine/third_party/strata-gguf-py $share/engine/third_party/
 		cp CARNELIAN_VERSION LICENSE $share/
 		ln -s ${engineQwen4}/libexec/carnelian/strata-qwen4 $out/libexec/carnelian/
-		ln -s ${engineNemochonk}/libexec/carnelian/strata-nemochonk-pr $out/libexec/carnelian/
+		ln -s ${engineNemochonk}/libexec/carnelian/strata-nemochonk{,-pr} $out/libexec/carnelian/
 		runHook postInstall
 	'';
 	dontFixup = true;

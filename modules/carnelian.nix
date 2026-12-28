@@ -115,6 +115,39 @@ let
 				}
 			];
 		};
+		# ISTA-DASLab's 3-bit mix with the refusals edited out, the uncensored NemoChonk upstream tunes for. It runs on
+		# the other NemoChonk engine (family "nemochonk-gsq"), which drafts with Strata's DMTP5 file. The last file is
+		# the tokenizer, the same one nemochonk-heretic uses.
+		"nemochonk-uncensored-iq3xxs" = {
+			about = "NemoChonk Nano 95B-A7B Uncensored (Abiray GSQ-RCO IQ3_XXS), 37 GB";
+			family = "nemochonk-gsq";
+			dir = modelsRoot;
+			maxCtx = 131072;
+			ramGB = 28;   # 26 GiB of experts (nixcarnelian-config.py) and the 1.5 GiB embedding
+			files = [
+				rec {
+					repo = "Abiray/NemoChonk-Nano-95B-A7B-Preview-Uncensored-GSQ-RCO-GGUF";
+					rev = "f6c90266dd2b4d1124bef0f4a921accab38e2edb";
+					path = name; name = "NemoChonk-Nano-95B-A7B-Preview-Uncensored-GSQ-RCO-IQ3_XXS.gguf";
+					size = 37211627104;
+					sha256 = "984210d68ac0537b1e1a7c1ef5efe07e54124b26650b60ffa9a6e624167b20b9";
+				}
+				rec {
+					repo = "strata-engine/NemoChonk-Nano-95B-A7B-Preview-Strata";
+					rev = "d3b310494081437ae27c6617e733d733ce43a098";
+					path = name; name = "NemoChonk-Nano-95B-A7B-DMTP5.strata";
+					size = 1075544064;
+					sha256 = "af6e03223b72cf7533fee38bd378751f35c94bb081b6051ea75d68ab227aa86a";
+				}
+				{
+					repo = "synthetic0x/NemoChonk-Nano-95B-A7B-Heretic";
+					rev = "10de1c683c072e9aa50965cd629faad8e1e76a1c";
+					path = "tekken.json"; name = "NemoChonk-Nano-95B-A7B-Heretic-tekken.json";
+					size = 33528416;
+					sha256 = "27aeaa4a09f008272de4fb4636d39e11822ac0fe6b6c7431344a191d8f1bb70c";
+				}
+			];
+		};
 	};
 	catalogJson = pkgs.writeText "nixcarnelian-catalog.json" (builtins.toJSON catalog);
 

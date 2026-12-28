@@ -1,7 +1,8 @@
 """Write a card's Carnelian server config (card-<n>.json) from the profile 'nixllm ui' put on it.
 
 Runs before every start (ExecStartPre). The Qwen4 arguments are docs/AGENT_SETUP.md's for the RX 7900 XTX (MTP
-variant); the NemoChonk ones come from Carnelian's own launch plan for a community GGUF.
+variant); the NemoChonk ones come from Carnelian's own launch plan for a community GGUF, or for a GSQ-RCO one from
+its README's run command.
 
 usage: nixcarnelian-config.py <state-dir> <catalog.json> <carnelian-package> <cards-dir> <apikey-file> <card> <gpu> <port>
 """
@@ -128,6 +129,22 @@ elif m["family"] == "nemochonk":
         "reasoning_effort": effort,
         "sampling": {"temperature": 1.0, "top_p": 1.0, "min_p": 0.005},
         "args": ["--model", str(files[0]), *plan["args"]],
+    }
+elif m["family"] == "nemochonk-gsq":
+    out |= {
+        "exe": str(pkg / "libexec/carnelian/strata-nemochonk"),
+        "arch": "nemochonk",
+        "family": "nemochonk",
+        "tokenizer": str(pack / "tokenizer"),
+        "reasoning_effort": effort,
+        "sampling": {"temperature": 1.0, "top_p": 1.0, "min_p": 0.005},
+        "args": ["--model", str(files[0]), "--ctx", str(ctx)],
+        # the drafter: the server makes --dmtp5 from this key and drops one written in args
+        "nemochonk_dmtp5": str(files[1]),
+        # Page-locked RAM for the experts the card doesn't hold, upstream's figure for this file. Not left to the
+        # server: it doesn't know this file's name and would size it as the 47 GiB model.
+        "user_args": ["--ram-gib", "26"],
+        "env": {"NCX_PAGEABLE_RAM_GIB": "0"},
     }
 else:
     fail(f"{key}: unknown family {m['family']}")

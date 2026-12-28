@@ -458,6 +458,35 @@ in
 		};
 	};
 
+	# Enigma LABZ's "Mistral 5 Nano 95B": the original NemoChonk (not uncensored) on Pyroclast, their settings except
+	# the threads (theirs: 6 of 8 cores). Text only, NONCOMMERCIAL license. Their figures on a 7900 XTX: code 201
+	# tok/s, prose 139, reading ~4,400. ngl, flashAttn, parallel, reasoning and sampleArgs do nothing here.
+	"mistral-5-nano-95b-pyroclast" = {
+		description = "Mistral 5 Nano 95B (NemoChonk, Unsloth UD-Q4_K_XL) on Pyroclast/Enigma, experts in RAM, 500K context, no API key";
+		engine = "llama";
+		llama = {
+			model = "${modelsDir}/NemoChonk-Nano-95B-A7B-Preview-UD-Q4_K_XL-00001-of-00002.gguf";
+			backend = "pyroclast";
+			ctx = 500000;
+			ngl = 999;
+			flashAttn = "on";
+			parallel = 1;
+			reasoning = "low";
+			sampleArgs = "";
+			extraArgs = "--draft ${modelsDir}/mtp-NemoChonk-Nano-95B-A7B-Preview-Q8_0.gguf --eyes off --threads 12 --ram 50 --park 2 --reserve 0.75 --swaps 32";
+			apiKey = "off";
+			ramGB = 52;
+		};
+		download = {
+			repo = "unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF";
+			files = [
+				"UD-Q4_K_XL/NemoChonk-Nano-95B-A7B-Preview-UD-Q4_K_XL-00001-of-00002.gguf"
+				"UD-Q4_K_XL/NemoChonk-Nano-95B-A7B-Preview-UD-Q4_K_XL-00002-of-00002.gguf"
+				"mtp-NemoChonk-Nano-95B-A7B-Preview-Q8_0.gguf"
+			];
+		};
+	};
+
 	# Its experts take ~52 GiB of RAM, so not beside Strata (the UI refuses).
 	# EXPERIMENTAL: upstream has published no 7900 XTX figures for GGUFs of this model; its fast path is for
 	# Strata's own .strata packs, which have no widely used uncensored version yet.
@@ -465,6 +494,14 @@ in
 		description = "NemoChonk Nano 95B-A7B Heretic (MXFP4) on Carnelian, experts in RAM, MTP on, 128K context (experimental)";
 		engine = "carnelian";
 		carnelian = { model = "nemochonk-heretic"; ctx = 131072; effort = "high"; };
+	};
+
+	# Another uncensored NemoChonk in a smaller quant (3 bits), one upstream tunes for: ~28 GB of RAM instead of ~60.
+	# Upstream's figures on a 7900 XTX at 32K context: ~183 tok/s drafting, ~116 without, reading ~1,900-2,000.
+	"nemochonk-uncensored-iq3xxs-carnelian" = {
+		description = "NemoChonk Nano 95B-A7B Uncensored (GSQ-RCO IQ3_XXS, smaller) on Carnelian, experts in RAM, MTP on, 128K context";
+		engine = "carnelian";
+		carnelian = { model = "nemochonk-uncensored-iq3xxs"; ctx = 131072; effort = "high"; };
 	};
 
 	# ---- Image generation (engine = "comfy"): ComfyUI on one card, 127.0.0.1 only. ---------------------

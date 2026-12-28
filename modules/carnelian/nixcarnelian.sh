@@ -68,7 +68,7 @@ prepare() {
 			echo "nixcarnelian: 4/4 the MTP draft layer"
 			"$PY" "$TERMINAL/tools/qwen4_mtp_rt.py" --gguf "$first" --out "$pack/mtp-rt" --experts native
 			;;
-		nemochonk)
+		nemochonk|nemochonk-gsq)
 			echo "nixcarnelian: the tokenizer"
 			"$PY" -c 'import sys; sys.path.insert(0, sys.argv[1]); import nemochonk_tokenizer as t; t.convert_tekken(sys.argv[2], sys.argv[3])' \
 				"$TERMINAL/tools" "$dir/$(field "$1" 'files[-1].name')" "$pack/tokenizer"

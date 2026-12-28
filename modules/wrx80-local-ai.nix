@@ -59,6 +59,8 @@ let
 	citriGlimmer = pkgs.callPackage ./citri/package.nix { family = "glimmer"; shadercSource = llamaNextShaderc; };
 	# backend = "enigma-rocm": llama.cpp with Enigma LABZ's Qwen3.8 27B patch.
 	llamaCppEnigma = pkgs.callPackage ./citri/llama-qwen38.nix { };
+	# backend = "pyroclast": NemoChonk Nano 95B with experts in RAM, Enigma LABZ's setup. Noncommercial license.
+	pyroclast = pkgs.callPackage ./pyroclast/package.nix { };
 
 	stateDir     = "/var/lib/nixllm";
 	modelsDir    = "${stateDir}/models";
@@ -378,6 +380,22 @@ let
 			exec "$CITRI" "$MODEL" $MMPROJ_ARGS $NIXLLM_EXTRA_ARGS
 		fi
 
+		# Pyroclast: its extra args are its own options (pyroclast --help). Sampling and thinking come from the request;
+		# without reasoning_effort it thinks "low".
+		if [ "$NIXLLM_BACKEND" = pyroclast ]; then
+			if [ "$NIXLLM_API_KEY" != off ] && [ -s "${apiKeyF}" ]; then
+				echo "nixllm: pyroclast can't check an API key - set apiKey = \"off\" in the profile to serve without one" >&2
+				exit 1
+			fi
+			${lib.optionalString (gpuIndex != null) ''export HIP_VISIBLE_DEVICES="${toString gpuIndex}"''}
+			echo "nixllm: starting pyroclast server on $NIXLLM_HOST:$NIXLLM_PORT (model: $MODEL)"
+			# --hosts: it refuses requests addressed to a name it doesn't know (IP addresses are fine)
+			# shellcheck disable=SC2086
+			exec ${pyroclast}/bin/pyroclast serve --model "$MODEL" --ctx "$NIXLLM_CTX" \
+				--bind "$NIXLLM_HOST" --port "$NIXLLM_PORT" --hosts "nixllm,${config.networking.hostName}" \
+				$NIXLLM_EXTRA_ARGS
+		fi
+
 		APIKEY_ARGS=""
 		if [ "$NIXLLM_API_KEY" != off ] && [ -s "${apiKeyF}" ]; then
 			APIKEY_ARGS="--api-key-file ${apiKeyF}"
@@ -534,6 +552,7 @@ let
 			RestartSec = 2;
 			TimeoutStopSec = 15;
 			SupplementaryGroups = [ "video" "render" ];
+			LimitMEMLOCK = "infinity";   # pyroclast page-locks its experts in RAM
 			Environment = [
 				"VK_ICD_FILENAMES=/run/opengl-driver/share/vulkan/icd.d/radeon_icd.x86_64.json"
 			];
