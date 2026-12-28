@@ -63,5 +63,7 @@
 		};
 		openFirewall = false; # Super Matrix owns the apps' public ports
 	};
+	# Stay up while a rebuild compiles, then restart (as in supermatrix.nix).
+	systemd.services.sippycup.stopIfChanged = false;
 	networking.firewall.allowedUDPPortRanges = [ { from = 10000; to = 10018; } ]; # media.rtpPorts
 }

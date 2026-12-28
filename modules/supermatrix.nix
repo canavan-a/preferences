@@ -26,6 +26,10 @@
 		publicBridges.ports = [ 10200 5349 ];
 	};
 
+	# Keep the old server up while a rebuild compiles the new one (minutes on
+	# this box), then restart it at the end, rather than stop it first.
+	systemd.services.supermatrix.stopIfChanged = false;
+
 	# A relay on the server's own box, for services that run here (sippy-cup):
 	# bridges to it reach 127.0.0.1 with no hop off the machine. Pinned to
 	# QUIC so call audio never rides inside TCP. Add the relay in the app,
