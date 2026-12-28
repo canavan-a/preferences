@@ -436,6 +436,24 @@ in
 		};
 	};
 
+	# The uncensored version of the same quant (Meta's INT4 weights, 44 tensors edited with their scales kept, which
+	# Citri's fast Q4_K kernels need; ordinary Q4_K_M files don't load). Drafts with the original model's drafter.
+	"muse-glimmer-30b-heretic-citri" = {
+		description = "Muse Glimmer 1.5 30B Uncensored Heretic (INT4 Q4_K) on Citri/Enigma, 500K context, no API key";
+		engine = "llama";
+		llama = citri // {
+			backend = "citri-glimmer";
+			model = "${modelsDir}/Muse-Glimmer-1.5-30B-Uncensored-Heretic-INT4-Q4_K.gguf";
+			ctx = 500000;
+			extraArgs = "--draft ${modelsDir}/dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf --cache-mib 4096";
+		};
+		download = {
+			repo = "OS-Software/Muse-Glimmer-1.5-30B-Uncensored-Heretic-GGUF";
+			files = [ "Muse-Glimmer-1.5-30B-Uncensored-Heretic-INT4-Q4_K.gguf" ];
+			also = [ { repo = "unsloth/Muse-Glimmer-1.5-30B-GGUF"; files = [ "dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf" ]; } ];
+		};
+	};
+
 	# The qwen3.8-27b file on Enigma's llama.cpp (ROCm). Text only; their figures: ~120 tok/s, against ~60 for stock.
 	"qwen3.8-27b-enigma" = {
 		description = "Qwen3.8 27B abliterated (Huihui UD-Q4_K_XL) on Enigma's llama.cpp, MTP on, 256K context, no API key";
