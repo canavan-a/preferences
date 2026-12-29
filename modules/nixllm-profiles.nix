@@ -454,6 +454,26 @@ in
 		};
 	};
 
+	# The same with images, encoded on the GPU. 256K context, not 500K: upstream measured 17.9 GiB there with drafter and
+	# projector, plus ~1.6 GiB from the first image on. If the encoder doesn't fit, Citri starts with images off (a warning
+	# in the log).
+	"muse-glimmer-30b-heretic-vision-citri" = {
+		description = "Muse Glimmer 1.5 30B Uncensored Heretic (INT4 Q4_K) on Citri/Enigma, images, 256K context, no API key";
+		engine = "llama";
+		llama = citri // {
+			backend = "citri-glimmer";
+			model = "${modelsDir}/Muse-Glimmer-1.5-30B-Uncensored-Heretic-INT4-Q4_K.gguf";
+			mmproj = "${modelsDir}/mmproj-Muse-Glimmer-1.5-30B-INT4.gguf";
+			ctx = 262144;
+			extraArgs = "--draft ${modelsDir}/dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf --cache-mib 4096";
+		};
+		download = {
+			repo = "OS-Software/Muse-Glimmer-1.5-30B-Uncensored-Heretic-GGUF";
+			files = [ "Muse-Glimmer-1.5-30B-Uncensored-Heretic-INT4-Q4_K.gguf" "mmproj-Muse-Glimmer-1.5-30B-INT4.gguf" ];
+			also = [ { repo = "unsloth/Muse-Glimmer-1.5-30B-GGUF"; files = [ "dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf" ]; } ];
+		};
+	};
+
 	# The qwen3.8-27b file on Enigma's llama.cpp (ROCm). Text only; their figures: ~120 tok/s, against ~60 for stock.
 	"qwen3.8-27b-enigma" = {
 		description = "Qwen3.8 27B abliterated (Huihui UD-Q4_K_XL) on Enigma's llama.cpp, MTP on, 256K context, no API key";
