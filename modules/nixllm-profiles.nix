@@ -454,17 +454,17 @@ in
 		};
 	};
 
-	# The same with images, encoded on the GPU. 256K context, not 500K: upstream measured 17.9 GiB there with drafter and
-	# projector, plus ~1.6 GiB from the first image on. If the encoder doesn't fit, Citri starts with images off (a warning
-	# in the log).
+	# The same with images, encoded on the GPU. 360K context: by the engine's own memory plan, ~21.2 of 24 GiB with the
+	# drafter and the image encoder both loaded (256K: 20.8, 768K: 23.0). If the encoder doesn't fit, Citri starts with
+	# images off (a warning in the log).
 	"muse-glimmer-30b-heretic-vision-citri" = {
-		description = "Muse Glimmer 1.5 30B Uncensored Heretic (INT4 Q4_K) on Citri/Enigma, images, 256K context, no API key";
+		description = "Muse Glimmer 1.5 30B Uncensored Heretic (INT4 Q4_K) on Citri/Enigma, images, 360K context, no API key";
 		engine = "llama";
 		llama = citri // {
 			backend = "citri-glimmer";
 			model = "${modelsDir}/Muse-Glimmer-1.5-30B-Uncensored-Heretic-INT4-Q4_K.gguf";
 			mmproj = "${modelsDir}/mmproj-Muse-Glimmer-1.5-30B-INT4.gguf";
-			ctx = 262144;
+			ctx = 360448;
 			extraArgs = "--draft ${modelsDir}/dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf --cache-mib 4096";
 		};
 		download = {
