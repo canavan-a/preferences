@@ -131,6 +131,22 @@
 		environmentFile = "/etc/supercalendar/env";
 	};
 
+	services.superpush = {
+		enable = true;
+		# Loopback only, next to Super Chat's 8080/8081, Super Atlas's 8090,
+		# Super Pages's 8100 and Super Calendar's 8110. Published by the Super
+		# Matrix relay below: add it as an HTTP service in the app with auth
+		# Public (phones and senders bring their own keys). Phones stay
+		# connected over a WebSocket on the same port, so nothing else is
+		# needed.
+		listenAddr = "127.0.0.1:8095";
+		# The master password (8 characters or more), the only thing that can
+		# make topics and profiles. Put on the box once:
+		#   sudo install -D -m 600 -o root /dev/stdin /etc/superpush/root-password
+		# The service won't start until this file exists.
+		rootPasswordFile = "/etc/superpush/root-password";
+	};
+
 	# The Super Chat music bot (github:canavan-a/music-bot-super-chat): tag it
 	# in a chat with `play <YouTube, SoundCloud or Spotify link, or a search>`
 	# and it plays in that chat's voice. It talks to chat.superbadger.io like

@@ -31,6 +31,7 @@
 	lunargen.url = "github:lunargen/lunargen.com";
 	super-pages.url = "github:canavan-a/super-pages";
 	super-calendar.url = "github:canavan-a/super-calendar";
+	super-push.url = "github:canavan-a/super-push";
 	music-bot.url = "github:canavan-a/music-bot-super-chat";
 	# ComfyUI for wrx image generation (ROCm wheels, gfx1100); NixOS module services.comfyui. Own nixpkgs on
 	# purpose: it pins the Python/wheel set it was validated with.
@@ -38,7 +39,7 @@
   };
 
 
-  outputs = { self, nixpkgs, nixos-hardware, home-manager, stylix, home-server, open-lock, fleetman, nixpkgs-unstable, horus-33, super-badger, super-chat, super-atlas, super-matrix, sippy-cup, lunargen, super-pages, super-calendar, music-bot, comfyui-nix, ... } @ inputs:
+  outputs = { self, nixpkgs, nixos-hardware, home-manager, stylix, home-server, open-lock, fleetman, nixpkgs-unstable, horus-33, super-badger, super-chat, super-atlas, super-matrix, sippy-cup, lunargen, super-pages, super-calendar, super-push, music-bot, comfyui-nix, ... } @ inputs:
   	let 
   	unstable = import nixpkgs-unstable {
   		system = "x86_64-linux";
@@ -172,7 +173,7 @@
 		};
 
 		# The old stealth-operation server, now running Super Chat, Super Atlas,
-		# Super Pages and Super Calendar.
+		# Super Pages, Super Calendar and Super Push.
 		superchat = nixpkgs.lib.nixosSystem {
 			system = "x86_64-linux";
 			modules = serverBase ++ [
@@ -182,6 +183,7 @@
 				super-atlas.nixosModules.default
 				super-pages.nixosModules.default
 				super-calendar.nixosModules.default
+				super-push.nixosModules.default
 				music-bot.nixosModules.default
 				super-matrix.nixosModules.relay
 			];
