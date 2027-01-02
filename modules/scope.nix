@@ -11,7 +11,7 @@
 	#   NIX_SSHOPTS="-i ~/.ssh/nixos-key.pem" nixos-rebuild switch \
 	#     --flake /etc/nixos#scope --target-host admin@3.132.105.114 --sudo
 	# Log in with ~/run/scope.sh.
-	imports = [ ./nix-helpers.nix ];
+	imports = [ ./nix-helpers.nix ./scope-redirect.nix ];
 
 	nix.settings = {
 		experimental-features = [ "nix-command" "flakes" ];
@@ -75,8 +75,69 @@
 		serverUrl = "https://aidan.supermatrix.io";
 		tokenFile = "/etc/supermatrix/relay-token";
 	};
-	# No token yet: not started, rather than failing over and over.
-	systemd.services.supermatrix-relay.unitConfig.ConditionPathExists = "/etc/supermatrix/relay-token";
+
+	# The game, at scope.lunargen.com. Super Matrix sends that address to
+	# 127.0.0.1:8200, which passes on what's for the game server and accounts.
+	# What runs is a bundle the scope repo's `make deploy` copies here and
+	# switches the "scope" profile to (that repo is private; this one isn't).
+	#
+	# Accounts mail their sign-in codes with the SCOPE_SMTP_… settings in
+	# /etc/scope/smtp.env (root only, put there by hand).
+	users.users.scope = {
+		isSystemUser = true;
+		group = "scope";
+	};
+	users.groups.scope = { };
+	systemd.services = let
+		live = "/nix/var/nix/profiles/scope";
+		service = description: exec: extra: {
+			inherit description;
+			wantedBy = [ "multi-user.target" ];
+			after = [ "network-online.target" ];
+			wants = [ "network-online.target" ];
+			unitConfig.ConditionPathExists = live; # nothing deployed yet: not started
+			serviceConfig = {
+				ExecStart = exec;
+				User = "scope";
+				Group = "scope";
+				StateDirectory = "scope";
+				StateDirectoryMode = "0700";
+				Restart = "always";
+				RestartSec = 2;
+				NoNewPrivileges = true;
+				ProtectSystem = "strict";
+				ProtectHome = true;
+				PrivateTmp = true;
+				PrivateDevices = true;
+				ProtectKernelTunables = true;
+				ProtectKernelModules = true;
+				ProtectControlGroups = true;
+				RestrictSUIDSGID = true;
+				LockPersonality = true;
+			} // extra;
+		};
+	in {
+		# No token yet: the relay's not started, rather than failing over and over.
+		supermatrix-relay.unitConfig.ConditionPathExists = "/etc/supermatrix/relay-token";
+
+		scope-game = service "Scope: the game server"
+			"${live}/bin/scope-server --models ${live}/share/assets/models --arenas ${live}/share/engine/arenas --phrases ${live}/share/engine/phrases.txt --reports /var/lib/scope/reports"
+			{ ExecStartPre = "${pkgs.coreutils}/bin/mkdir -p /var/lib/scope/reports"; };
+		scope-accounts = service "Scope: accounts"
+			"${live}/bin/scope-accounts -addr 127.0.0.1:8203 -data /var/lib/scope"
+			{ EnvironmentFile = "-/etc/scope/smtp.env"; };
+		# The admin page only at the admin address, which has Super Matrix's sign-in in front of it.
+		scope-web = service "Scope: the web server"
+			"${live}/bin/scope-web -addr 127.0.0.1:8200 -static ${live}/share/web -game http://127.0.0.1:8201 -accounts http://127.0.0.1:8203 -admin-hosts game-admin.lunargen.net"
+			{ };
+	};
+
+	# The old address, game.lunargen.net, sends everyone on to the new one (the
+	# same page there). Super Matrix sends that address to 127.0.0.1:8210.
+	services.scope-redirect = {
+		enable = true;
+		to = "https://scope.lunargen.com";
+	};
 
 	environment.systemPackages = with pkgs; [ git gh htop sqlite curl ];
 
