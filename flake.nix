@@ -205,6 +205,16 @@
 			];
 		};
 
+		# Scope, the game: an AWS Lightsail box (see modules/scope.nix).
+		scope = nixpkgs.lib.nixosSystem {
+			system = "x86_64-linux";
+			modules = [
+				./hardware-configuration-scope.nix
+				./modules/scope.nix
+				super-matrix.nixosModules.relay
+			];
+		};
+
 	};
   };
 }
